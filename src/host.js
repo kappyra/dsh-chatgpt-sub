@@ -892,6 +892,53 @@ export default {
       return { ok: true, session: next }
     }
 
+    // Re-read the account's model catalog and rewrite the route on demand.
+    // OpenAI adds models over time; without this the list cached at sign-in is
+    // all the picker ever shows.
+    async function refreshModelsRpc() {
+      const flag = readBindFlag()
+      if (!flag.bound) {
+        return { ok: false, error: { kind: 'unbound', code: 'state.unbound', message: '还没有绑定 ChatGPT 账号' } }
+      }
+      const refreshed = await refreshSession()
+      if (!refreshed.ok || !refreshed.session) {
+        const mapped = refreshFailure(refreshed.failure)
+        return {
+          ok: false,
+          error: {
+            kind: 'auth',
+            code: mapped ? mapped.code : 'token.refresh-failed',
+            params: mapped ? mapped.params : null,
+            message: '自动续期失败，稍后会自动再试一次',
+          },
+        }
+      }
+      const active = refreshed.session
+      if (!hasPlanUsage(active.scopes)) {
+        return { ok: false, error: { kind: 'plan', code: 'token.plan-usage-missing', message: '这次登录没有允许使用 ChatGPT 套餐额度，请在插件页重新绑定并允许' } }
+      }
+      const fetched = await fetchModels(active.accessToken)
+      if (!fetched.models) {
+        const mapped = modelsFailure(fetched.failure)
+        return { ok: false, error: { kind: 'models', code: mapped.code, params: mapped.params, message: '没读到这个账号可用的模型，请检查网络或代理设置后重试' } }
+      }
+      if (!(await injectToken(active.accessToken))) {
+        return { ok: false, error: { kind: 'credentials', code: 'credentials.sync-failed', message: '登录信息同步到 DSH 失败，请重试或重新绑定' } }
+      }
+      modelsCache = fetched.models
+      try { writeBindFlag(Object.assign({}, flag, { models: fetched.models })) } catch (err) {}
+      const route = await ensureRoute(flag, fetched.models)
+      if (!route.ok) {
+        return { ok: false, error: { kind: 'route', code: route.code || 'route.unknown', message: route.message } }
+      }
+      state.ok = true
+      state.lastSyncAt = Date.now()
+      state.expiresAt = active.planExpiresAt
+      state.routeConfigured = true
+      state.error = null
+      return Object.assign({ ok: true }, getStatusRpc())
+    }
+
     async function syncOnce() {
       const now = Date.now()
       const flag = readBindFlag()
@@ -1510,9 +1557,10 @@ export default {
         return Object.assign({ ok: true }, getStatusRpc())
       },
       startCodexOAuth: function (args) { return startOAuthRpc(args) },
+      refreshModels: function () { return refreshModelsRpc() },
       unbindCodex: function () { return unbindRpc() },
     }
-    const MUTATING = { startCodexOAuth: true, unbindCodex: true, setDefaultEffort: true, checkUpdate: true, enterUpdatePage: true, installUpdate: true, runUpdateCheck: true, setUpdateAuto: true, rollbackUpdate: true }
+    const MUTATING = { startCodexOAuth: true, refreshModels: true, unbindCodex: true, setDefaultEffort: true, checkUpdate: true, enterUpdatePage: true, installUpdate: true, runUpdateCheck: true, setUpdateAuto: true, rollbackUpdate: true }
 
     // 读取契约见 src/http-body.js：超限只 reject 不毁连接，413 才送得出去。
     const readBody = readRequestBody

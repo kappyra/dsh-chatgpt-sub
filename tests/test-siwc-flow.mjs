@@ -157,13 +157,17 @@ globalThis.fetch = async function (url, options) {
     return new Response(JSON.stringify({ keys: [rsaJwk] }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
   if (target === 'https://api.openai.com/v1/models') {
-    return new Response(JSON.stringify({ models: [
-      { slug: 'gpt-6.1-sol', display_name: 'GPT-6.1 Sol', visibility: 'list' },
-      { slug: 'gpt-5.6-sol', display_name: 'GPT-5.6 Sol', visibility: 'list' },
-    ] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    return new Response(JSON.stringify({ models: modelCatalog }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
   throw new Error('unexpected fetch: ' + target)
 }
+
+// Mutable on purpose: the refreshModels RPC must pick up a model that did not
+// exist when the account was signed in.
+const modelCatalog = [
+  { slug: 'gpt-6.1-sol', display_name: 'GPT-6.1 Sol', visibility: 'list' },
+  { slug: 'gpt-5.6-sol', display_name: 'GPT-5.6 Sol', visibility: 'list' },
+]
 
 let pendingNonce = null
 let route = null
@@ -264,6 +268,17 @@ try {
   assert.equal(restoredEffort.ok, true)
   assert.equal(restoredEffort.effort.preference, 'auto')
   assert.equal(sections['llm-pi-ai'].providers['chatgpt-siwc'].reasoning, undefined)
+
+  // refreshModels: a model launched after sign-in appears without rebinding.
+  modelCatalog.push({ slug: 'gpt-6.2-terra', display_name: 'GPT-6.2 Terra', visibility: 'list' })
+  const refreshedModels = await (await originalFetch(base + 'refreshModels', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-chatgpt-sub': '1' }, body: '{}',
+  })).json()
+  assert.equal(refreshedModels.ok, true, 'refreshModels succeeds: ' + JSON.stringify(refreshedModels))
+  assert.ok(
+    sections['llm-pi-ai'].providers['chatgpt-siwc'].models.some(function (m) { return m.id === 'gpt-6.2-terra' }),
+    'the new model is written into the route',
+  )
 
   // 「模型」设置页手工调过的档位要保留：下次同步不能拿能力表把它覆盖回去。
   const editedRoute = sections['llm-pi-ai'].providers['chatgpt-siwc']

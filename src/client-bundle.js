@@ -24,7 +24,7 @@ module.exports = {
     const PREFIX = '/_dsh/dsh-chatgpt-sub';
     // DSH 0.1.7 desktop host enforces POST for state-changing RPCs, even
     // when the call has no JSON arguments. Keep read-only status polling GET.
-    const MUTATING_RPC = { startCodexOAuth: true, unbindCodex: true, checkUpdate: true, enterUpdatePage: true, installUpdate: true, runUpdateCheck: true, setUpdateAuto: true, rollbackUpdate: true };
+    const MUTATING_RPC = { startCodexOAuth: true, refreshModels: true, unbindCodex: true, checkUpdate: true, enterUpdatePage: true, installUpdate: true, runUpdateCheck: true, setUpdateAuto: true, rollbackUpdate: true };
     function rpc(method, args) {
       const url = PREFIX + '/' + method;
       const controller = new AbortController();
@@ -600,6 +600,9 @@ module.exports = {
       var _React$useState2 = React.useState(false),
           authorizing = _React$useState2[0],
           setAuthorizing = _React$useState2[1];
+      var _React$useState3 = React.useState(false),
+          refreshingModels = _React$useState3[0],
+          setRefreshingModels = _React$useState3[1];
       var pollRef = React.useRef(null);
       var languageState = React.useState(0);
       var languageErrorState = React.useState(null);
@@ -671,6 +674,19 @@ module.exports = {
           setAuthorizing(false);
         });
       }, [authorizing, notify]);
+
+      // Re-read the account's model catalog so models launched after the last
+      // sign-in appear in the picker without unbinding.
+      var handleRefreshModels = React.useCallback(function () {
+        if (refreshingModels) return;
+        setRefreshingModels(true);
+        rpc('refreshModels', {}).then(function (res) {
+          if (res && res.ok) setStatus(res);
+          else notify(t('ui.refreshModelsFailed') + (errorText(res && res.error) || ''));
+        }).catch(function (e) {
+          notify(t('ui.refreshModelsFailed') + e.message);
+        }).finally(function () { setRefreshingModels(false); });
+      }, [refreshingModels, notify]);
 
       // 解绑：宿主有原生 RiskConfirmation 就先弹原生确认（勾选后才能点确认），
       // 取不到才退回 window.confirm——两条路径都保证「未确认不解绑」。
@@ -816,6 +832,7 @@ module.exports = {
       var statusControls = !bound
         ? [cgptButton({ key: 'auth', onClick: handleAuthorize, disabled: authorizing, children: bindLabel })]
         : [
+          cgptButton({ key: 'refresh', onClick: handleRefreshModels, disabled: refreshingModels, children: refreshingModels ? t('ui.loading') : t('ui.refreshModels') }),
           cgptButton({ key: 'reauth', onClick: handleAuthorize, disabled: authorizing, children: authorizing ? t('ui.openingBrowser') : t('ui.rebind') }),
           cgptButton({ key: 'unbind', className: 'cgpt-btn--danger', onClick: handleUnbind, children: t('ui.unbind') }),
         ];
