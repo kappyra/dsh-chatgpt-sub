@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-dsh-chatgpt-sub — 卸载清理（由 uninstall.sh 调用）
+dsh-chatgpt-sub - uninstall cleanup (called by uninstall.sh)
 
-安全移除（目标以外的内容逐字节保留）：
-  1) ~/.dsh/settings.yaml 中的 llm-pi-ai.providers.openai-codex 段（空父段自动级联清除）
-  2) ~/.dsh/.credentials.yaml 中的 OPENAI_CODEX_API_KEY 行
+Safely removes only the targets and keeps every other byte intact:
+  1) the llm-pi-ai.providers.openai-codex section in ~/.dsh/settings.yaml
+     (empty parent sections are cascaded away)
+  2) the OPENAI_CODEX_API_KEY line in ~/.dsh/.credentials.yaml
 
-用法：python3 scripts/purge-codex.py [--settings PATH] [--credentials PATH]
+Usage: python3 scripts/purge-codex.py [--settings PATH] [--credentials PATH]
 
-行为：
-  - 目标不存在时幂等跳过（exit 0），不写盘、不备份
-  - 首次实际修改 settings.yaml 前生成同名 .bak-<时间戳> 备份（可回滚）
-  - credentials.yaml 只删目标行、原子重写，不额外留备份（避免密钥多副本）
-  - 保留原文件权限位（settings.yaml / .credentials.yaml 均为 0600）
-  - 绝不读取或修改 ~/.codex/auth.json（那是 codex CLI 自己的登录态）
+Behaviour:
+  - idempotent skip when a target is absent (exit 0): no write, no backup
+  - a .bak-<timestamp> backup of settings.yaml is created before its first
+    real modification (rollback is possible)
+  - credentials.yaml is rewritten atomically with only the target line
+    removed and no extra backup (a secret must not gain more copies)
+  - the original file mode is preserved (settings.yaml and
+    .credentials.yaml are both 0600)
+  - ~/.codex/auth.json (the codex CLI's own sign-in) is never read or changed
 """
 
 import argparse
@@ -30,7 +34,7 @@ def indent_of(line):
 
 
 def key_of(line):
-    """取行首的 map 键名（去引号）；非键行返回 None。"""
+    """Return the map key at the start of a line (quotes stripped); None for a non-key line."""
     s = line.lstrip()
     if not s or s.startswith("#") or ":" not in s:
         return None
@@ -48,7 +52,7 @@ def has_inline_value(line):
 
 
 def content_level(lines):
-    """第一个内容行的缩进；全空/注释返回 None。"""
+    """Indent of the first content line; None when every line is blank or a comment."""
     for line in lines:
         if not is_blank_or_comment(line):
             return indent_of(line)
@@ -56,7 +60,7 @@ def content_level(lines):
 
 
 def block_end(lines, start):
-    """返回块 [start, end)：start 行 + 其后所有更深缩进的行与空行。"""
+    """Return the block [start, end): the start line plus every following deeper-indented or blank line."""
     level = indent_of(lines[start])
     j = start + 1
     n = len(lines)
@@ -66,10 +70,12 @@ def block_end(lines, start):
 
 
 def remove_path(lines, names, level=None):
-    """在当前 map 中删除 names 路径指向的块；返回 (新行列表, 是否删除)。
+    """Remove the block at `names` in the current map; return (new lines, removed).
 
-    只在缩进 == level 的层级匹配键名（避免误删嵌套同名键）；
-    删除后若父块（无行内值）已无内容行，则级联删除父块头行。
+    Key names are matched only at the level whose indentation equals `level`
+    (a nested key with the same name is not removed by mistake). After the
+    removal, a parent block without an inline value and without content lines
+    is cascaded away together with its header line.
     """
     if not names:
         return lines, False
@@ -93,7 +99,7 @@ def remove_path(lines, names, level=None):
             continue
         end = block_end(lines, i)
         if len(names) == 1:
-            # 叶子：整块删除（含行内值场景）
+            # Leaf: remove the whole block (including the inline-value case)
             removed = True
             i = end
             continue
@@ -102,7 +108,7 @@ def remove_path(lines, names, level=None):
         if sub_removed:
             removed = True
             if content_level(new_body) is None and not has_inline_value(line):
-                i = end  # 父块已空 → 级联删除头行
+                i = end  # parent block is now empty → cascade-delete the header line
                 continue
             out.append(line)
             out.extend(new_body)
@@ -119,7 +125,7 @@ def read_lines(path):
 
 
 def write_lines_atomic(path, lines):
-    """原子重写并保留原权限位（0600）。"""
+    """Rewrite the file atomically while preserving its original mode (0600)."""
     mode = os.stat(path).st_mode & 0o777
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -129,7 +135,7 @@ def write_lines_atomic(path, lines):
 
 
 def purge_settings(path):
-    """移除 llm-pi-ai.providers.openai-codex 段；返回 (是否改动, 说明)。"""
+    """Remove the llm-pi-ai.providers.openai-codex section; return (changed, message)."""
     if not os.path.isfile(path):
         return False, "settings.yaml 不存在（%s），跳过" % path
     new_lines, removed = remove_path(read_lines(path), ["llm-pi-ai", "providers", "openai-codex"])
@@ -142,7 +148,7 @@ def purge_settings(path):
 
 
 def purge_credentials(path):
-    """移除 OPENAI_CODEX_API_KEY 行；返回 (是否改动, 说明)。"""
+    """Remove the OPENAI_CODEX_API_KEY line; return (changed, message)."""
     if not os.path.isfile(path):
         return False, ".credentials.yaml 不存在（%s），跳过" % path
     lines = read_lines(path)

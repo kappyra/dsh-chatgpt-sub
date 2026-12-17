@@ -1,16 +1,16 @@
-// dsh-chatgpt-sub — 安装方式契约（2026-09-24 桌面端客户端发布后新增）
-// 覆盖：
-//   1) package.json 只保留 prepublishOnly：pnpm 对 git 依赖会执行并拦截 prepare
-//      （ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED），留着安装期脚本会让插件页
-//      「填 GitHub 地址」安装变成「待批准的构建脚本」卡点
-//   2) 仓库根就是插件包：dsh.bundle 指向根目录的 cordis.patch.yml，lib/ 已入库，
-//      这样插件页填地址零构建即可安装
-//   3) 三处用户文档（README / README.zh-CN / docs/INSTALL）都同时给出
-//      「插件页添加插件」与命令行两条路径，且代码块里不出现 --profile desktop
-//      （desktop profile 由桌面端客户端独占，CLI 会直接拒绝）
-//   4) install.sh / uninstall.sh 对 desktop profile 有明确拒绝与引导，且语法合法
-//   5) 本仓库发布 npm（包名 = 仓库名 = dsh-chatgpt-sub）：publish-npm.yml 存在，
-//      三处文档都给出按包名安装/更新的入口（与仓库地址入口并列）
+// dsh-chatgpt-sub — install-method contract (added 2026-09-24 after the desktop client release)
+// Covers:
+//   1) package.json keeps only prepublishOnly: pnpm runs and blocks prepare for git dependencies
+//      (ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED), and a leftover install-time script turns the plugin page's
+//      "paste a GitHub address" install into a "build script awaiting approval" blocker
+//   2) the repository root is the plugin package: dsh.bundle points at the root cordis.patch.yml, lib/ is committed,
+//      so pasting the address in the plugin page installs with zero build
+//   3) all three user documents (README / README.zh-CN / docs/INSTALL) give both
+//      "add plugin from the plugin page" and the command line path, and no code block shows --profile desktop
+//      (the desktop profile is owned exclusively by the desktop client; the CLI refuses it outright)
+//   4) install.sh / uninstall.sh explicitly refuse and redirect the desktop profile, and are syntactically valid
+//   5) this repository publishes to npm (package name = repository name = dsh-chatgpt-sub): publish-npm.yml exists,
+//      and all three documents give the install/update entry by package name (alongside the repository-address entry)
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
@@ -21,7 +21,7 @@ const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const read = (relative) => readFileSync(join(root, relative), 'utf8')
 const pkg = JSON.parse(read('package.json'))
 
-// ---------- 1. 安装期脚本：只允许 prepublishOnly ----------
+// ---------- 1. Install-time scripts: only prepublishOnly is allowed ----------
 assert.ok(pkg.scripts.prepublishOnly, 'package.json keeps prepublishOnly as the only lifecycle hook (inert unless someone publishes)')
 for (const forbidden of ['prepare', 'prepack', 'postinstall', 'install']) {
   assert.equal(pkg.scripts[forbidden], undefined,
@@ -29,7 +29,7 @@ for (const forbidden of ['prepare', 'prepack', 'postinstall', 'install']) {
     'which turns a GitHub-address install into an approval prompt')
 }
 
-// ---------- 2. 仓库根就是插件包 ----------
+// ---------- 2. The repository root is the plugin package ----------
 assert.equal(pkg.main, 'lib/index.js', 'the package entry is the committed lib/index.js')
 assert.equal(pkg.exports['./client'], './lib/client.js', 'the client half is exported from lib/client.js')
 assert.equal(pkg.exports['./cordis.patch.yml'], './cordis.patch.yml', 'the bundle patch must stay importable')
@@ -44,16 +44,16 @@ const ignoreRules = read('.gitignore').split('\n').map((line) => line.trim()).fi
 const ignoredLib = ignoreRules.filter((line) => !line.startsWith('!') && /^\/?lib\/?$/.test(line))
 assert.deepEqual(ignoredLib, [], '.gitignore must not ignore lib/ — the built bundle is committed on purpose')
 
-// 挂载行：行 name 必须是包名，行 id 必须不同（插件卡片会把两者分两行显示）
+// Mount row: the row name must be the package name and the row id must differ (the plugin card renders them as two lines)
 const patch = read('cordis.patch.yml')
 const rowName = patch.match(/^\s*name:\s*'([^']+)'/m)?.[1]
 const rowId = patch.match(/^\s*-\s*id:\s*(\S+)/m)?.[1]
 assert.equal(rowName, pkg.name, 'the bundle row name must be the package name')
 assert.notEqual(rowId, rowName, 'the bundle row id must differ from the package name')
 
-// ---------- 3. 用户文档三条路径齐全 ----------
-// 用正则匹配完整地址，而不是对 URL 做 substring 断言（CodeQL js/incomplete-url-substring-sanitization）
-// fork 构建必须把用户导向本仓库：同名 npm 包是上游代码，装进去没有本 fork 的功能。
+// ---------- 3. The user documents cover all three paths ----------
+// Match the full address with a regex instead of asserting a URL substring (CodeQL js/incomplete-url-substring-sanitization)
+// A fork build must send users to this repository: the npm package of the same name is upstream code and lacks this fork's features.
 const REPO_ADDRESS = pkg.dshFork === true
   ? /https:\/\/github\.com\/kappyra\/dsh-chatgpt-sub(?![\w.-])/
   : /https:\/\/github\.com\/SONGOAO25\/dsh-chatgpt-sub(?![\w.-])/
@@ -73,7 +73,7 @@ assert.ok(docs['docs/INSTALL.md'].includes('desktop'), 'docs/INSTALL.md must exp
 assert.ok(/拒绝|refused|managed exclusively/.test(docs['docs/INSTALL.md']),
   'docs/INSTALL.md must say the CLI refuses the desktop profile')
 
-// 文档里的代码块不得把 --profile desktop 当成可用命令
+// Code blocks in the documents must not present --profile desktop as a runnable command
 for (const [name, text] of Object.entries(docs)) {
   const blocks = text.match(/```[\s\S]*?```/g) ?? []
   for (const block of blocks) {
@@ -81,7 +81,7 @@ for (const [name, text] of Object.entries(docs)) {
   }
 }
 
-// ---------- 4. 一键脚本：desktop 明确拒绝 ----------
+// ---------- 4. One-click scripts: desktop is explicitly refused ----------
 for (const script of ['install.sh', 'uninstall.sh']) {
   const text = read(script)
   assert.ok(text.includes('desktop'), script + ' must handle the desktop profile')
@@ -90,16 +90,16 @@ for (const script of ['install.sh', 'uninstall.sh']) {
 }
 assert.ok(read('install.sh').includes('添加插件'), 'install.sh must route desktop users to the plugin page')
 assert.ok(read('uninstall.sh').includes('插件'), 'uninstall.sh must route desktop users to the plugin page')
-// 真的跑一次：install.sh 必须在 desktop 上拒绝，并给出插件页地址（在 dsh 未安装的机器上也一样）
+// Actually run it once: install.sh must refuse on desktop and point at the plugin page address (same on a machine where dsh is not installed)
 const desktopRun = spawnSync('bash', [join(root, 'install.sh'), '--profile', 'desktop'], { encoding: 'utf8' })
 assert.notEqual(desktopRun.status, 0, 'install.sh --profile desktop must fail instead of forwarding to the CLI')
 assert.ok(/desktop/.test(desktopRun.stdout + desktopRun.stderr), 'install.sh must name the refused profile')
 assert.ok(/添加插件/.test(desktopRun.stdout + desktopRun.stderr), 'install.sh must send desktop users to the plugin page')
 
-// ---------- 5. 安装入口：fork 与上游的区别必须写清楚 ----------
+// ---------- 5. Install entry: the difference between fork and upstream must be spelled out ----------
 assert.equal(pkg.name, 'dsh-chatgpt-sub', 'the package name stays identical to upstream (the client bundle id depends on it)')
 if (pkg.dshFork === true) {
-  // fork：不发布 npm，安装入口只能是本仓库地址，文档必须明确劝退按包名安装。
+  // fork: no npm publication, the only install entry is this repository address, and the documents must clearly discourage installing by package name.
   assert.equal(existsSync(join(root, '.github/workflows/publish-npm.yml')), false,
     'a fork build must not carry upstream\'s npm publish pipeline')
   for (const [name, text] of Object.entries(docs)) {
@@ -125,7 +125,7 @@ if (pkg.dshFork === true) {
     'docs/INSTALL.md must name the npm package for the plugin-page install box')
 }
 
-// locale 字典是插件页显示的元信息来源，安装契约测试顺手钉住它没被删
+// The locale dictionaries are the source of the metadata the plugin page shows; the install contract test also pins them so they are not deleted
 assert.deepEqual(readdirSync(join(root, 'locale')).sort(), Object.keys((await import('../src/locales.js')).LOCALES).map(language => language + '.json').sort(), 'locale/ must expose every built-in plugin language')
 
 console.log('安装方式契约测试全部通过')

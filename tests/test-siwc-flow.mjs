@@ -1,5 +1,5 @@
-// dsh-chatgpt-sub — SIWC 协议与真实 loopback 流程回归
-// 不联系 OpenAI：token/JWKS/models 全部由本地 mock 提供；浏览器回调走真实 127.0.0.1。
+// dsh-chatgpt-sub — SIWC protocol and real loopback flow regression
+// No contact with OpenAI: token/JWKS/models are all provided by a local mock; the browser callback uses a real 127.0.0.1.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { generateKeyPairSync, sign } from 'node:crypto'
@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { normalizeResponsesBody, parseModelList, buildAuthorizeUrl, parseCallbackParams, maskEmail } from '../src/siwc.js'
 
-// ---------- 纯函数 ----------
+// ---------- Pure functions ----------
 {
   const body = normalizeResponsesBody({
     model: 'gpt-6.1-sol',
@@ -44,8 +44,8 @@ import { normalizeResponsesBody, parseModelList, buildAuthorizeUrl, parseCallbac
   console.log('normalizeResponsesBody: PASS')
 }
 
-// namespace 包装不许动工具本身：strict 标志与可选参数原样保留，
-// 上游才能按 strict 标志决定怎么发可选参数。
+// Namespace wrapping must not touch the tools themselves: strict flags and optional parameters stay as-is,
+// so upstream can decide how to send optional parameters based on the strict flag.
 {
   const tools = [
     { type: 'function', name: 'read', description: 'read', parameters: { type: 'object', properties: { path: { type: 'string' } } }, strict: false },
@@ -57,10 +57,10 @@ import { normalizeResponsesBody, parseModelList, buildAuthorizeUrl, parseCallbac
   console.log('namespace keeps tool strict flags: PASS')
 }
 
-// 无状态续答：两轮工具调用的历史，带密文的推理条目按原顺序完整保留；
-// 只有 id 的引用、密文缺失/空白/非字符串的条目、item_reference 一律丢掉。
-// 密文是唯一判定信号：没带 id、或 status 不是 completed 的条目，只要密文
-// 有效就保留（密文本身只在推理完成后才有）。
+// Stateless continuation: two rounds of tool-call history, with encrypted reasoning items fully preserved in order;
+// id-only references, items with missing/blank/non-string encrypted content, and item_reference are all dropped.
+// Encrypted content is the only decision signal: items without an id, or whose status is not completed, are kept
+// as long as the encrypted content is valid (the content itself exists only after reasoning completes).
 function replayHistory() {
   const reasoning1 = {
     type: 'reasoning', id: 'rs_1', encrypted_content: 'opaque-payload-1',
@@ -125,7 +125,7 @@ function replayHistory() {
   console.log('authorize/model/callback helpers: PASS')
 }
 
-// ---------- 真实 loopback 流程 ----------
+// ---------- Real loopback flow ----------
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
 const jwk = publicKey.export({ format: 'jwk' })
 const kid = 'test-key-1'
@@ -298,7 +298,7 @@ try {
   assert.equal(status.effort.preference, 'auto')
   assert.equal(status.effort.applied, 'auto')
 
-  // 默认档位写进路由的 reasoning；两台模型都支持的 high 可以落地。
+  // The default level is written into the route's reasoning; high, supported by both models, can be applied.
   const appliedEffort = await (await originalFetch(base + 'setDefaultEffort', {
     method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-chatgpt-sub': '1' }, body: '{"effort":"high"}',
   })).json()
@@ -306,7 +306,7 @@ try {
   assert.equal(appliedEffort.effort.preference, 'high')
   assert.equal(sections['llm-pi-ai'].providers['chatgpt-siwc'].reasoning, 'high')
 
-  // gpt-6.1-sol 不支持的 none 不能写进路由（否则 pi-ai 请求时会抛 UNSUPPORTED_REASONING_EFFORT）。
+  // none, which gpt-6.1-sol does not support, must not be written into the route (otherwise a pi-ai request throws UNSUPPORTED_REASONING_EFFORT).
   const rejectedEffort = await (await originalFetch(base + 'setDefaultEffort', {
     method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-chatgpt-sub': '1' }, body: '{"effort":"none"}',
   })).json()
@@ -341,7 +341,7 @@ try {
     'the new model is written into the route',
   )
 
-  // 「模型」设置页手工调过的档位要保留：下次同步不能拿能力表把它覆盖回去。
+  // Levels manually adjusted on the "Models" settings page must survive: the next sync must not overwrite them from the capability table.
   const editedRoute = sections['llm-pi-ai'].providers['chatgpt-siwc']
   editedRoute.models[0].reasoningEfforts = { off: null, low: 'low', medium: 'medium' }
   await originalFetch(base + 'setDefaultEffort', {

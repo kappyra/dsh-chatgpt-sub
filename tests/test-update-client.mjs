@@ -5,11 +5,11 @@ import { readFileSync } from 'node:fs'
 
 const source = readFileSync(new URL('../src/client-bundle.js', import.meta.url), 'utf8')
 const start = source.indexOf('    function SubscriptionUpdates() {')
-const end = source.indexOf('    // ---------- 插件配置页组件 ----------', start)
+const end = source.indexOf('    // ---------- Plugin settings page components ----------', start)
 assert.ok(start >= 0 && end > start, 'update component must be extractable')
 const componentSource = source.slice(start, end)
-// 控件助手（原生组件不可用时的兜底路径）随组件一起执行：本用例没有宿主 primitives，
-// 走的正是 cgptPill / cgptChevron / cgptMode 的降级分支。
+// Control helpers (the fallback path when native components are unavailable) execute alongside the component: this case has no host primitives,
+// so it exercises exactly the degraded branches of cgptPill / cgptChevron / cgptMode.
 const helperStart = source.indexOf('    function cgptPill(props) {')
 const helperEnd = source.indexOf('    function SubscriptionUpdates() {')
 assert.ok(helperStart >= 0 && helperEnd > helperStart, 'control helpers must be extractable')
@@ -241,8 +241,8 @@ await check('unknown latest version never claims the plugin is up to date', asyn
   app.unmount()
 })
 
-// 2026-10-13：宿主报「磁盘比运行中旧」时，界面不能替用户说「已回滚」——用户根本没点过回滚。
-// 三分类：update（磁盘已是新版待重启）/ rollback（用户真回滚过）/ downgrade（磁盘被外部装成旧版）。
+// 2026-10-13: when the host reports "disk is older than running", the UI must not say "rolled back" on the user's behalf — the user never clicked rollback.
+// Three categories: update (disk is already the new version, pending restart) / rollback (the user actually rolled back) / downgrade (disk was installed externally with an old version).
 await check('磁盘被外部换成旧版时，结论行说「磁盘版本比运行中旧」，绝不说「已回滚」', async () => {
   const downgraded = { ...initial, runningVersion: '0.6.0', diskVersion: '0.5.0', latest: '0.6.0', pendingRestart: true, restartKind: 'downgrade' }
   const app = await mounted({ handlers: { getUpdateState: () => downgraded } })

@@ -62,8 +62,8 @@ try {
   assert.equal(checked.data.available, true);
   assert.equal(downloadCount, 0, 'checking cannot download or install');
   assert.equal(JSON.parse(readFileSync(join(packageDir, 'package.json'))).version, '0.4.0');
-  // 磁盘被插件之外的东西换成旧版（这里直接改 package.json 模拟 DSH 的插件安装）：没有回滚记录，
-  // 方向必须是 downgrade —— 用户从没点过「回滚到上一版」，host 不能替他说这句话。
+  // Disk was replaced with an old version by something outside the plugin (here package.json is edited directly to simulate DSH's plugin install): there is no rollback record,
+  // so the direction must be downgrade — the user never clicked "roll back to the previous version", and the host must not say that for them.
   writeFileSync(join(packageDir, 'package.json'), JSON.stringify({ name: 'dsh-chatgpt-sub', type: 'module', version: '0.3.0' }));
   const downgraded = await request('getUpdateState');
   assert.equal(downgraded.data.diskVersion, '0.3.0');
@@ -76,7 +76,7 @@ try {
   assert.equal((await request('rollbackUpdate', {})).data.rollback.restored, false, 'missing backup is reported');
   assert.equal(readFileSync(process.env.DSH_CHATGPT_AUTH, 'utf8'), '{"fixture":"preserve"}', 'update actions preserve sign-in data');
   const client = readFileSync(new URL('../src/client-bundle.js', import.meta.url), 'utf8');
-  const rpcSource = client.slice(client.indexOf('    const MUTATING_RPC ='), client.indexOf('    // React 由'));
+  const rpcSource = client.slice(client.indexOf('    const MUTATING_RPC ='), client.indexOf('    // React is provided by the bundle'));
   const sent = [];
   const clientRpc = new Function('fetch', 'window', 'AbortController', "const PREFIX = '/test';\n" + rpcSource + '\nreturn rpc;')(
     async (url, options) => { sent.push({ url, options }); return new Response('{}'); },

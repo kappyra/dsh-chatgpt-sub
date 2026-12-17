@@ -1,4 +1,4 @@
-// 纯 host 逻辑：会话形状、刷新判定、默认模型、设置读写。
+// Pure host logic: session shape, refresh decision, default model, settings read/write.
 import assert from 'node:assert/strict'
 import {
   parseSession, pickDefaultModel, planDisplayName, needsRefresh, terminalRefreshError,
@@ -51,8 +51,8 @@ assert.equal(settingsServiceReady(described), true)
 assert.equal(settingsServiceReady({ mutate() {} }), false)
 assert.equal(settingsServiceReady(null), false)
 
-// routeModel / routeValue：目录给的 input 落到路由的模型条目上，
-// 用户手工改过的输入方式保留，目录没给能力时沿用现有配置。
+// routeModel / routeValue: the catalog's input lands on the route's model entry,
+// manually changed input modes are preserved, and existing configuration is kept when the catalog provides no capability.
 {
   const catalogVision = { id: 'vision', name: 'Vision', input: ['text', 'image'] }
   const catalogText = { id: 'text', name: 'Text', input: ['text'] }
@@ -71,7 +71,7 @@ assert.equal(settingsServiceReady(null), false)
     id: 'old-efforts', name: 'Old Efforts', input: ['text', 'image'], reasoningEfforts: { low: 'low', high: 'high' },
   }, '只带 input 的目录也能继续同步档位')
 
-  // 非法来源不能原样进路由：缓存/手改污染的 input 先收敛，非法当没声明。
+  // Invalid sources must not enter the route as-is: input polluted by cache/manual edits is normalized first, and invalid values count as undeclared.
   assert.deepEqual(routeModel({ id: 'x', name: 'X', input: ['audio'] }, undefined, undefined), { id: 'x', name: 'X' }, '目录缓存里的非法模态不写进路由')
   assert.deepEqual(routeModel(catalogVision, { id: 'vision', name: 'Vision', input: ['audio'] }, undefined).input, ['text', 'image'], '用户配置非法时跟随目录，不保留非法值')
   assert.deepEqual(routeModel(catalogText, { id: 'text', name: 'Text', input: ['image', 'image'] }, undefined).input, ['text', 'image'], '用户声明收敛去重并补 text')

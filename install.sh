@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# dsh-chatgpt-sub — 一键安装脚本
-# 用法：./install.sh [--profile <name>]   （默认安装到 web profile）
+# dsh-chatgpt-sub — one-shot install script
+# Usage: ./install.sh [--profile <name>]   (installs into the web profile by default)
 #
-# 桌面端客户端（desktop profile）不能用本脚本：那个 profile 由客户端自己管理，
-# 请在客户端内「插件 → 添加插件」填入仓库地址安装。
+# The desktop client (desktop profile) cannot use this script: that profile is managed by the client itself,
+# so install from inside the client with "Plugins → Add plugin" and the repository address.
 set -euo pipefail
 
 REPO_URL="https://github.com/kappyra/dsh-chatgpt-sub"

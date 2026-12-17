@@ -6,11 +6,9 @@ For security vulnerabilities, follow [SECURITY.md](SECURITY.md) rather than open
 
 ## Language
 
-English is the working language of this project: code, comments, commit
-messages, documentation, tests, and review notes are written in English.
+Documentation and code comments are in English so everyone can read them.
 Translations of user-facing documentation (for example `README.zh-CN.md`) are
-kept in sync with the English original. Non-English comments in legacy files
-are translated when the surrounding code is touched.
+kept in sync with the English original.
 
 ## Structure
 

@@ -1,38 +1,38 @@
-// 读回校验 + 自愈：确认某个版本在 npm 上真的公开可安装，并在需要时校正 latest 标签。
+// Read-back verification + self-healing: confirm a version is really publicly installable on npm, and correct the latest tag when needed.
 //
-// 为什么需要它：npm 的发布是**异步**的。`npm publish` 返回 0 只代表「已受理」，
-// 版本要等服务端扫描/校验（生命周期状态 validating）结束后才会出现在 registry 上，
-// 这期间 https://registry.npmjs.org/<pkg>/<version> 一律 404：
+// Why this is needed: npm publishing is **asynchronous**. `npm publish` returning 0 only means "accepted",
+// and the version only appears in the registry once server-side scanning/validation (lifecycle state validating) finishes,
+// during which https://registry.npmjs.org/<pkg>/<version> is always 404:
 //
 //   npm notice Your package is being processed and may take a few minutes to become available.
 //
-// 实测「上传完成 → 公开可下载」的延迟（同一个包、同样的内容，只有 npm 侧在变）：
+// Measured "upload complete → publicly downloadable" delays (same package, same content, only the npm side changing):
 //   2026-09-26  v1.20.4 ~ v1.20.8   74s / 96s / 95s / 95s / 157s
-//   2026-09-30  v1.20.9             1098s（≈18 分钟）
-//   2026-09-30  v1.20.10            1370s（≈23 分钟）
-//   2026-09-30  v1.20.11            >25 分钟
-// npm 状态页 9 月三次同类事件都写着「Some newly published package versions may take
-// longer than expected to become available」。这段延迟我们控制不了。
+//   2026-09-30  v1.20.9             1098s (≈18 min)
+//   2026-09-30  v1.20.10            1370s (≈23 min)
+//   2026-09-30  v1.20.11            >25 min
+// Three similar incidents on the npm status page in September all said "Some newly published package versions may take
+// longer than expected to become available". We cannot control this delay.
 //
-// 我们能控制的两件事，就是本脚本存在的全部理由：
-//   1. 绝不把这段等待挂进发布 job（发布 job 只发不等，见 publish-npm.yml）；
-//   2. npm 把版本放出来了、却忘了把 latest 指过去时，替它指过去（v1.20.10 就丢了）。
+// The two things we can control are the entire reason this script exists:
+//   1. never put this wait into the publish job (the publish job only publishes, see publish-npm.yml);
+//   2. when npm has released the version but forgot to point latest at it, point it there for npm (v1.20.10 did lose it).
 //
-// 判定规则：
-//   版本公开 + latest 不落后                     => 成功
-//   npm 明确说「有，正在 validating」             => 未完成（已受理，尚未公开）
-//      但超过 NPM_VERIFY_STUCK_MS（默认 6h）     => 失败（该找 npm 了）
-//   npm 说没收到这个版本，且已超过宽限期          => 失败（发布确实没跑成）
-//   查不到状态（无 token / 网络失败）             => 未完成，不能认定发布成功
+// Decision rules:
+//   version public + latest not behind                     => success
+//   npm explicitly says "it exists, validating"            => incomplete (accepted, not yet public)
+//      but past NPM_VERIFY_STUCK_MS (default 6h)            => failure (time to ask npm)
+//   npm says this version was never received, and the grace period has passed  => failure (the publish really did not run)
+//   status cannot be read (no token / network failure)     => incomplete, cannot conclude the publish succeeded
 //
-// 环境变量：
-//   NPM_RELEASE_VERSION        要校验的版本；默认取 package.json，且必须与之一致
-//   NPM_RELEASE_EPOCH          该版本的发布时刻（unix 秒）；缺省视为「刚刚发布」
-//   NPM_VERIFY_WAIT_MS         最多轮询多久（默认 0 = 只读一次；硬上限 30 分钟）
-//   NPM_VERIFY_GRACE_MS        宽限期，默认 45 分钟
-//   NPM_VERIFY_STUCK_MS        validating 超过多久算异常，默认 6 小时
-//   NPM_VERIFY_REPAIR_DIST_TAG 设为 1 时，允许在 latest 落后时执行 npm dist-tag add
-//   NPM_TOKEN                  用于查询生命周期状态、以及校正 latest
+// Environment variables:
+//   NPM_RELEASE_VERSION        version to verify; defaults to package.json, and must match it
+//   NPM_RELEASE_EPOCH          publish time of that version (unix seconds); when absent, treated as "just published"
+//   NPM_VERIFY_WAIT_MS         how long to poll at most (default 0 = read once; hard cap 30 minutes)
+//   NPM_VERIFY_GRACE_MS        grace period, default 45 minutes
+//   NPM_VERIFY_STUCK_MS        how long validating may last before it counts as abnormal, default 6 hours
+//   NPM_VERIFY_REPAIR_DIST_TAG when set to 1, allows running npm dist-tag add when latest is behind
+//   NPM_TOKEN                  used to query the lifecycle status and to correct latest
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
@@ -73,7 +73,7 @@ const fmt = (ms) => {
 }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-// latest 只要「不落后于」被校验的版本就算数。npm 的校验队列不保证先来先服务。
+// latest only counts as good when it is "not behind" the verified version. npm's validation queue does not guarantee first-come-first-served.
 function compareVersions(a, b) {
   const pa = String(a).split('.').map(Number)
   const pb = String(b).split('.').map(Number)
@@ -83,9 +83,9 @@ function compareVersions(a, b) {
   return 0
 }
 
-// 生命周期状态是判断「npm 到底收没收到」的唯一权威信号：
-//   validating / pending => 已受理，正在服务端校验（metadata 此间一律 404）
-//   404                  => npm 根本没有这个版本（发布确实没跑成）
+// The lifecycle status is the only authoritative signal for "did npm actually receive it":
+//   validating / pending => accepted, being validated server-side (metadata is always 404 during this)
+//   404                  => npm does not have this version at all (the publish really did not run)
 async function lifecycle() {
   if (!process.env.NPM_TOKEN) return { state: 'unknown', detail: 'no token' }
   try {
@@ -108,7 +108,7 @@ async function packument() {
   return response.json()
 }
 
-// 返回 null 表示「版本本身公开且可下载」，否则返回一条人话原因。
+// Returning null means "the version itself is public and downloadable", otherwise return a plain-language reason.
 async function versionReadback() {
   const versionResponse = await fetch(`${REGISTRY}/${PACKAGE}/${requestedVersion}`, { headers: noCache })
   if (!versionResponse.ok) return `version metadata HTTP ${versionResponse.status}`
@@ -116,8 +116,8 @@ async function versionReadback() {
   if (version.version !== requestedVersion || typeof version.dist?.integrity !== 'string'
     || !version.dist.integrity.startsWith('sha512-')) return 'version metadata or integrity mismatch'
 
-  // npm publish 可能在扫描还没放行时就返回；这里下载用户真正会装到的那份字节，
-  // 重算 integrity，避免把「元数据有了、tarball 还是坏的」当成发布成功。
+  // npm publish may return before the scan has let the package through; here we download the exact bytes the user will install,
+  // recompute integrity, and avoid counting "metadata exists but the tarball is still broken" as a successful publish.
   const tarballUrl = `${REGISTRY}/${PACKAGE}/-/${PACKAGE}-${requestedVersion}.tgz`
   const tarballResponse = await fetch(tarballUrl, { headers: noCache })
   if (!tarballResponse.ok) return `tarball HTTP ${tarballResponse.status}`
@@ -127,8 +127,8 @@ async function versionReadback() {
   return null
 }
 
-// npm 有时会把版本放进 registry 却漏掉 latest 标签（v1.20.10 实测）。
-// 只在「被校验的版本就是已发布的最高版本」时才动手，避免把 latest 往回指。
+// npm sometimes puts the version in the registry but misses the latest tag (measured with v1.20.10).
+// Only act when "the verified version is the highest published version", to avoid pointing latest backwards.
 async function repairLatestTag(latestVersion) {
   const doc = await packument()
   const published = doc ? Object.keys(doc.versions || {}) : []
@@ -194,7 +194,7 @@ for (;;) {
 
   const state = await lifecycle()
 
-  // npm 明确说「有，正在校验」：已受理，等待公开后才能通过验证。
+  // npm explicitly says "it exists, validating": accepted, and it can only pass verification once it is public.
   if (state.state === 'validating' || state.state === 'pending') {
     if (releaseAgeMs() >= stuckMs) {
       console.error(`${PACKAGE}@${requestedVersion} 在 npm 服务端停留 ${fmt(releaseAgeMs())} 仍未公开，超过 ${fmt(stuckMs)} 上限。`)
@@ -206,7 +206,7 @@ for (;;) {
     continue
   }
 
-  // npm 根本没有这个版本：这才是「发布确实没跑成」。
+  // npm does not have this version at all: this is the real "the publish did not run".
   if (releaseAgeMs() >= graceMs) {
     console.error(`${PACKAGE}@${requestedVersion} 发布 ${fmt(releaseAgeMs())} 后仍未公开，且 npm 侧没有该版本（${state.detail}）。`)
     console.error('这说明发布没有真正生效（发布 job 没跑 / 被 npm 拒绝 / 版本号对不上），需要人工排查。')

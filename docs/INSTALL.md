@@ -1,180 +1,180 @@
-# 安装 / 卸载 / 故障恢复
+# Install / Uninstall / Recovery
 
-## 前置条件
+## Prerequisites
 
-- 已安装 DeepSeek Harness —— **桌面端客户端**，或命令行启动的 CLI profile（`dsh web`）
-- 已安装 [pnpm](https://pnpm.io/)（`dsh plugin` 与插件页的安装框都依赖它）
-- ChatGPT Plus 或 Pro 账号，并在登录时允许本应用使用套餐额度。Free、Team、Enterprise、Edu 不在 OpenAI 当前预览范围内；收费或托管分发需走 OpenAI 的申请流程，见 [SIWC 文档](https://developers.openai.com/siwc/token-sharing-open-source)。
+- DeepSeek Harness is installed — either the **desktop client** or a CLI profile started from the command line (`dsh web`)
+- [pnpm](https://pnpm.io/) is installed (both `dsh plugin` and the install box on the plugin page depend on it)
+- A ChatGPT Plus or Pro account, and you allow this application to use your plan quota when signing in. Free, Team, Enterprise and Edu are not in OpenAI's current preview scope; paid or hosted distribution has to go through OpenAI's application process, see the [SIWC documentation](https://developers.openai.com/siwc/token-sharing-open-source).
 
-## 安装
+## Installation
 
-### 方式一：在 DSH 插件页添加（推荐；桌面端唯一方式）
+### Option 1: Add it on the DSH plugin page (recommended; the only way on desktop)
 
-打开 DSH 的 **插件 → 添加插件**，在「包名或地址」里填本仓库地址：
+Open DSH **Plugins → Add plugin** and enter this repository's address in "package name or address":
 
 ```
 https://github.com/kappyra/dsh-chatgpt-sub
 ```
 
-装的是仓库根（`lib/` 已入库，所以填地址安装**不跑构建、不会弹「待批准的构建脚本」**）。
+This installs the repository root (`lib/` is committed, so installing by address **runs no build and never pops up "build scripts pending approval"**).
 
-**不要按包名装。** npm 上的 `dsh-chatgpt-sub` 是上游项目，没有本 fork 的推理档位支持；包名解析到 npm，装进去的是另一份代码。同一个框也接受：
+**Do not install by package name.** `dsh-chatgpt-sub` on npm is the upstream project and does not have this fork's reasoning-effort support; the package name resolves to npm, and what gets installed is a different copy of the code. The same box also accepts:
 
-- 本仓库工作副本的绝对路径 —— 用于开发（会产生 `link:` 安装）。
+- the absolute path of a working copy of this repository — for development (it produces a `link:` install).
 
-**桌面端客户端只能用这条**：DSH 的 `desktop` profile 由客户端自己管理，命令行 `dsh plugin --profile desktop ...` 会被直接拒绝（`profile "desktop" is managed exclusively by the Electron application`）。
+**On the desktop client this is the only way**: DSH's `desktop` profile is managed by the client itself, and the command line `dsh plugin --profile desktop ...` is refused outright (`profile "desktop" is managed exclusively by the Electron application`).
 
-### 方式二：命令行 `dsh plugin`
+### Option 2: `dsh plugin` on the command line
 
-用你实际启动的 profile（`dsh web` 启动的是 `web`）：
+Use the profile you actually started (`dsh web` starts `web`):
 
 ```bash
-# 本仓库默认分支（推荐；不跑构建，lib/ 已入库）
+# This repository's default branch (recommended; runs no build, lib/ is committed)
 dsh plugin --profile web add https://github.com/kappyra/dsh-chatgpt-sub
 ```
 
-上游还提供一个按包名的安装入口，装到的是 npm 上的上游代码，不含本 fork 的推理档位——不要用它。
+Upstream also offers an install entry point by package name, but that installs the upstream code from npm, without this fork's reasoning effort levels — do not use it.
 
-`desktop` 被保留给桌面端客户端——CLI 会直接拒绝这个 profile，不会替你安装。
+`desktop` is reserved for the desktop client — the CLI refuses that profile outright and will not install for you.
 
-### 方式三：一键脚本（产生 `link:` 安装）
+### Option 3: One-shot script (produces a `link:` install)
 
 ```bash
 git clone https://github.com/kappyra/dsh-chatgpt-sub.git
 cd dsh-chatgpt-sub
 ./install.sh
-# 默认安装到 web profile；其他 profile：
-./install.sh --profile <profile名>
+# Installs into the web profile by default; for another profile:
+./install.sh --profile <profile-name>
 ```
 
-脚本会先重建一次 `lib/`（`lib/` 已入库，这一步只是保证跑起来的代码与 `src/` 一致），再执行 `dsh plugin --profile <name> add <仓库根>`。`link:` 安装跟随你的工作副本而不是 npm。
+The script first rebuilds `lib/` once (`lib/` is committed; this step only makes sure the code that runs matches `src/`), then runs `dsh plugin --profile <name> add <repository root>`. A `link:` install follows your working copy rather than npm.
 
-### 安装原理
+### How installation works
 
-`dsh plugin add`（以及插件页的安装框）会：
+`dsh plugin add` (and the install box on the plugin page) will:
 
-1. 用 pnpm 把插件包安装到 profile 目录（`~/.dsh/profiles/<name>/`）；
-2. 检测到包声明了 `dsh.bundle`（仓库根的 `cordis.patch.yml`），自动把包名加入 profile 的 bundle 层列表（`dsh.profile.bundles`）；
-3. 下次启动 `dsh` 时，插件随 profile 自动加载——host 注册 OAuth 流程与 RPC、client 在插件详情页提供「ChatGPT 订阅」配置。
+1. install the plugin package into the profile directory (`~/.dsh/profiles/<name>/`) with pnpm;
+2. notice that the package declares `dsh.bundle` (the repository root's `cordis.patch.yml`) and automatically add the package name to the profile's bundle layer list (`dsh.profile.bundles`);
+3. on the next `dsh` start, load the plugin together with the profile automatically — the host registers the OAuth flow and RPC, and the client offers the "ChatGPT Subscription" configuration on the plugin details page.
 
-**注意：安装后需要重启 DSH 才会生效**——宿主进程在启动时组合插件。刷新页面不足以加载 host 端。
+**Note: DSH must be restarted after installing for it to take effect** — the host process composes plugins at startup. Refreshing the page is not enough to load the host side.
 
-**为什么 git 地址安装不需要构建**：`lib/` 是入库的构建产物，仓库根就是一个开箱即用的插件包。
+**Why a git-address install needs no build**: `lib/` is a committed build artifact, and the repository root is itself a ready-to-use plugin package.
 
-pnpm 对 git 依赖会执行包里的 `prepare` 脚本，且默认拦下要求批准（`ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED`）。本包不声明 `prepare` / `prepack`（`package.json` 里只有 `prepublishOnly`，仅在本仓库自己执行发布时才跑），所以填 GitHub 地址是**零构建、零授权**的。
+For git dependencies pnpm runs the package's `prepare` script and blocks it pending approval by default (`ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED`). This package declares no `prepare` / `prepack` (`package.json` only has `prepublishOnly`, which runs only when this repository publishes itself), so a GitHub address means **zero build, zero approval**.
 
-### 验证安装成功
+### Verifying the install
 
 ```bash
 dsh --profile web --dump-config | grep dsh-chatgpt-sub
-# 应看到 dsh-chatgpt-sub 行（bundle 层已生效）
+# You should see a dsh-chatgpt-sub line (the bundle layer is active)
 ```
 
-重启后，在 DSH **插件** 页能看到 **ChatGPT 订阅** 即安装成功。（桌面端客户端没有可用的 `dsh --profile` 命令，直接在插件页确认即可。）
+After restarting, seeing **ChatGPT Subscription** on the DSH **Plugins** page means the install succeeded. (The desktop client has no usable `dsh --profile` command; just confirm on the plugin page.)
 
-## 绑定 ChatGPT 订阅
+## Binding a ChatGPT subscription
 
-1. 打开 DSH **插件** 页 → 进入 **ChatGPT 订阅**。
-2. 点「**绑定 ChatGPT 账号**」→ 浏览器打开 OpenAI 官方授权页。
-3. 用 ChatGPT 账号登录，并允许**使用 ChatGPT 套餐额度**；插件页显示「已连接」即完成。拒绝套餐额度时这次绑定不会保存。
-4. 新建对话，在模型切换器选择提供商 **ChatGPT** 的模型（如 `gpt-5.6-terra`）对话。
+1. Open the DSH **Plugins** page → go to **ChatGPT Subscription**.
+2. Click "**Bind ChatGPT account**" → a browser opens OpenAI's official authorization page.
+3. Sign in with your ChatGPT account and allow **using ChatGPT plan quota**; the plugin page shows "Connected" when it is done. If you refuse plan quota, this binding is not saved.
+4. Start a new conversation and pick a model from the **ChatGPT** provider (e.g. `gpt-5.6-terra`) in the model switcher.
 
-> 若浏览器未自动打开，请允许 DSH 弹窗（页面会以 `window.open` 兜底）。
-> 绑定后模型切换器出现 ChatGPT 提供商；对话消耗订阅额度。
+> If the browser does not open by itself, allow DSH pop-ups (the page falls back to `window.open`).
+> After binding, the ChatGPT provider appears in the model switcher; conversations consume your subscription quota.
 
-## 更新
+## Update
 
-在插件页的**版本与更新**里选择自动更新（默认）或手动更新。自动更新在 DSH 启动时检查 npm、校验并替换插件文件，重启后生效；手动检查只查询版本，安装前会弹出确认。更新失败自动恢复旧文件，需要时可以回滚；登录和绑定信息保留。设置页会显示运行版本、最新版本、上次检查时间以及是否需要重启。
+On the plugin page's **Version & updates**, choose automatic updates (the default) or manual updates. Automatic updates check npm at DSH startup, verify, and replace the plugin files, taking effect after a restart; a manual check only queries the version and asks for confirmation before installing. A failed update automatically restores the old files, and you can roll back when needed; sign-in and binding information is kept. The settings page shows the running version, the latest version, the time of the last check, and whether a restart is needed.
 
-更新状态、日志和备份保存在本端 `DSH_HOME` 下的 `dsh-chatgpt-sub/`（默认 `~/.dsh/dsh-chatgpt-sub/`；`DSH_CHATGPT_DATA_DIR` 可覆盖）。本机标识保存在 `~/.dsh/dsh-chatgpt-sub/host-id`。官方推理不使用 `~/.codex/auth.json`；但为了信息栏的额度窗口，文件已存在时插件会续期它（不创建、不改结构、不用于推理）。源码和链接安装不自动替换文件，仍按下面的方法更新；自动/手动更新都依赖 npm 上的公开版本（`dsh-chatgpt-sub` 自 0.5.1 起已公开）。
+Update state, logs and backups live in `dsh-chatgpt-sub/` under this machine's `DSH_HOME` (default `~/.dsh/dsh-chatgpt-sub/`; `DSH_CHATGPT_DATA_DIR` overrides it). The machine identifier is stored in `~/.dsh/dsh-chatgpt-sub/host-id`. Official inference does not use `~/.codex/auth.json`; but for the info bar's quota window the plugin renews that file when it already exists (it never creates it, changes its structure, or uses it for inference). Source and linked installs do not replace files automatically, so update them as described below; both automatic and manual updates depend on the public version on npm (`dsh-chatgpt-sub` has been public since 0.5.1).
 
-### 手动更新本地副本或迁移安装
+### Updating a local copy or migrating an install
 
-| 你的安装方式 | 更新命令 |
+| How you installed | Update command |
 |---|---|
-| 包名 `dsh-chatgpt-sub`（插件页或命令行） | 使用插件页的「版本与更新」，更新后重启 DSH |
-| 仓库地址（插件页或命令行） | 使用插件页的「版本与更新」；旧版本无更新入口时，在插件页移除后重新添加仓库地址，然后重启 DSH |
-| `link:`（一键脚本或本地代码） | 见下方三步 |
+| Package name `dsh-chatgpt-sub` (plugin page or command line) | Use "Version & updates" on the plugin page, then restart DSH |
+| Repository address (plugin page or command line) | Use "Version & updates" on the plugin page; if the old version has no update entry, remove it on the plugin page, add the repository address again, then restart DSH |
+| `link:` (one-shot script or local code) | See the three steps below |
 
-`link:` 安装更新时要**三步一起做**：拉代码 → 切到默认分支 → 重新构建：
+Updating a `link:` install means **doing all three steps**: pull the code → switch to the default branch → rebuild:
 
 ```bash
 cd dsh-chatgpt-sub
 git fetch origin && git checkout main && git merge --ff-only origin/main
 node scripts/build.mjs
-# 重启 DSH
+# Restart DSH
 ```
 
-- **别只用 `git pull`**：本地开发分支从没推到远端时它会直接失败（`no such ref was fetched`）；而且 `link:` 安装加载的是构建产物 `lib/`，只拉代码不重建，重启后跑的还是旧代码。
-- 三条命令都是 `--ff-only` / 非破坏性的：工作区不干净或分支上有本地提交时，git 会拒绝执行，而不是覆盖你的改动。
-- **本地副本不自动替换文件**：源码和 `link:` 安装需要手动拉取并构建。普通安装按插件页选择的自动或手动更新方式执行。
+- **Do not just use `git pull`**: it fails outright when the local development branch was never pushed to the remote (`no such ref was fetched`); and a `link:` install loads the build artifact `lib/`, so pulling code without rebuilding still runs the old code after a restart.
+- All three commands are `--ff-only` / non-destructive: with a dirty working tree or local commits on the branch, git refuses instead of overwriting your changes.
+- **A local copy does not replace files automatically**: source and `link:` installs need a manual pull and build. Normal installs follow the automatic or manual update mode chosen on the plugin page.
 
-## 卸载
+## Uninstall
 
-桌面端客户端：在 **插件** 页里卸载。命令行：
+Desktop client: uninstall on the **Plugins** page. Command line:
 
 ```bash
 cd dsh-chatgpt-sub
 ./uninstall.sh
-# 或手动：
+# Or manually:
 dsh plugin --profile web remove dsh-chatgpt-sub
 ```
 
-卸载会清理：profile 插件条目、`llm-pi-ai.providers.chatgpt-siwc` 路由配置、`CHATGPT_SIWC_TOKEN` 凭据、会话记录。`~/.dsh/dsh-chatgpt-sub/` 里的 host id 与账号注册信息会保留，下次登录更快；删掉它等同于全新安装。重启后模型切换器的 ChatGPT 提供商自动消失。
+Uninstalling cleans up: the profile plugin entry, the `llm-pi-ai.providers.chatgpt-siwc` route configuration, the `CHATGPT_SIWC_TOKEN` credential, and conversation records. The host id and account registration information in `~/.dsh/dsh-chatgpt-sub/` are kept, so the next sign-in is faster; deleting it is equivalent to a fresh install. After a restart the ChatGPT provider disappears from the model switcher automatically.
 
-## 与联网搜索的关系
+## Relation to web search
 
-插件**不管理联网搜索**：不会把 ChatGPT 订阅令牌当作搜索服务凭据，也不会读取、删除、记录或改写任何搜索配置（如 `DEEPSEEK_API_KEY`、`EXA_API_KEY`）。
+The plugin **does not manage web search**: it never treats the ChatGPT subscription token as a search service credential, and never reads, deletes, logs or rewrites any search configuration (such as `DEEPSEEK_API_KEY`, `EXA_API_KEY`).
 
-搜索商（`searchProvider`，如 `deepseek-official` / `exa`）完全由用户在 DSH 的 profile 配置层自行指定；本插件无论绑定与否、处于哪个模型模式，都不触碰搜索设置。若未配置任何可用搜索商，`web_search` 会按 DSH 自身的规则明确失败，这与本插件无关。
+The search provider (`searchProvider`, e.g. `deepseek-official` / `exa`) is chosen entirely by the user in DSH's profile configuration layer; this plugin never touches search settings, whether bound or not and in whichever model mode. If no usable search provider is configured, `web_search` fails explicitly under DSH's own rules, which has nothing to do with this plugin.
 
-## 故障排查
+## Troubleshooting
 
-| 现象 | 原因与处理 |
+| Symptom | Cause and fix |
 |---|---|
-| 插件详情里没有配置页 | ① 没重启：需重启 DSH；② 装错 profile：确认启动用的 profile 与安装目标一致；③ `dsh --profile web --dump-config` 里没有 dsh-chatgpt-sub：重新执行安装 |
-| 插件页或命令行报「未找到相关插件」 | 先检查包名拼写；包名解析不到时改用仓库地址安装 |
-| 装到的不是本 fork 的代码 | 十有八九是填了包名：包名解析到 npm 上的上游项目。改填本仓库地址重装，重启 DSH 后插件页会说明这是 fork 构建，自动更新保持关闭 |
-| 插件页报「这个包没有声明组合包」 | 装到的是一个「仓库根不是包」的仓库。本仓库根目录一直是包；请确认填的是本仓库，并用包含最新提交的地址 |
-| 插件页提示「有依赖的安装脚本需要你允许」/「待批准的构建脚本」 | 装到的清单里声明了 `prepare` / `prepack`（本仓库当前清单没有，只有 `prepublishOnly`）。用最新提交的仓库地址重装；确实需要放行时，按提示把 pnpm 打印的那一行加进 profile 的 `pnpm-workspace.yaml` 的 `allowBuilds` 再重试 |
-| 命令行报 `profile "desktop" is managed exclusively by the Electron application` | 桌面端客户端的 profile 不能用 CLI 改：请在客户端 **插件 → 添加插件** 里安装/卸载 |
-| 浏览器授权后仍未连接 | 更新插件并由你自行重启 DSH 后重试。浏览器的成功提示只在 DSH 连接完成后出现；若失败，返回插件页记录错误文字，并提供 DSH 版本、插件运行版本及 Windows 版本。不要上传登录文件、完整授权网址或账号资料 |
-| 点绑定没反应/浏览器没打开 | ① 检查是否允许 DSH 弹窗；② 重启 DSH 后再试 |
-| 提示「本地 ChatGPT 通道没起来」 | 插件启动时本地规范化代理没有监听成功，重启 DSH 后再试；仍失败请附 DSH 版本与插件版本反馈 |
-| 授权超时（5 分钟） | 重新点「绑定 ChatGPT 账号」再试；确认浏览器完成了授权 |
-| 绑定后模型切换器无 ChatGPT | 确认绑定成功（插件页显示「已连接」）；重启 DSH 让路由注册生效 |
-| 对话报错/模型不可用 | 模型列表来自登录账号；报 `subscription_sharing_*` 时说明套餐或该应用的每周额度不包含它，见 ChatGPT 设置 → 用量 |
-| 信息栏不显示 5 小时/每周百分比 | 额度窗口需要本机 `~/.codex/auth.json`；跑一次 `codex login` 后重启 DSH。只有官方 SIWC 登录时，信息栏只显示账号/套餐/有效期 |
-| 安装报 `pnpm not found` / 「没有找到 pnpm」 | 安装 pnpm：`npm i -g pnpm` 或 `corepack enable` |
-| 想彻底移除插件影响 | 卸载 + 重启 DSH |
-| 绑定时报「OpenAI 拒绝了本次登录，当前所在地区不在支持范围内」 | 授权接口按地区拒绝了这次请求。在插件页的「网络代理」里选择「走系统代理」或「指定代理端口」（填本地 HTTP 代理端口），保存后直接重试；也可以继续用 `~/.dsh/.env` 里的 `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY`，但需要**完整重启 DSH** |
-| 插件页「网络代理」提示自动代理脚本或 SOCKS 暂不支持 | 本插件只支持 HTTP/HTTPS 代理。请在代理软件里查看本地 HTTP 端口，然后在「网络代理」选择「指定代理端口」并填写主机和端口 |
-| 网络代理选了「走系统代理」但显示直连 | 系统没有开启 HTTP 代理，且没有可用的代理环境变量。请先在系统或代理软件里开启系统代理，或改用「指定代理端口」 |
-| 绑定时报「连接 OpenAI 超时」 | 请求在超时前没有拿到响应。检查本机网络与代理是否可用，重启 DSH 后重试 |
-| 绑定时报「OpenAI 域名解析失败」 | 域名没有解析到地址，通常是 DNS 不可用或被污染。检查 DNS 或代理设置后重试 |
-| 绑定时报「连接被拒绝，通常是本地代理没有启动」 | 目标端口拒绝了连接。配置了代理时先确认代理进程在运行，再重新绑定 |
-| 绑定时报「到 OpenAI 的网络不可达」 | 网络层不可达。检查网络与代理设置后重试 |
-| 绑定时报「代理在建立加密连接前断开了」 | 代理在加密握手完成前把连接掐断了，多半是代理刚重启、刚切节点或链路被中间设备打断。确认代理稳定或换一个节点后重试 |
-| 绑定成功但提示「登录成功了，但没读到这个账号可用的模型」 | 绑定流程读取模型列表时的失败，按上面对应的原因处理后重新绑定 |
-| 绑定成功但提示「读取模型列表时没能连上 OpenAI」 | 模型列表这一请求本身没成功（原因还认不出来）。检查网络与代理后重新绑定 |
-| 插件页显示「自动续期失败」 | 令牌到期后自动续期没成功，通常是网络或代理在那时不可用。检查代理是否在运行、网络是否可达；DSH 会自动重试，必要时重启 DSH |
-| 插件页显示「自动续期时连接被拒绝，通常是本地代理没有启动」 | 续期那一刻代理端口没在监听。启动代理后等下一次自动续期，或重启 DSH 立刻生效 |
-| 插件页显示「自动续期时 OpenAI 域名解析失败」 | 续期那一刻 DNS 解析不了。检查 DNS 或代理设置后重试 |
-| 插件页显示「自动续期时到 OpenAI 的网络不可达」 | 续期那一刻网络层不可达。检查网络与代理设置后重试 |
-| 插件页显示「自动续期时 OpenAI 返回 HTTP {status}」 | 服务端返回了错误状态码，通常是临时的服务端问题。稍后重试；若持续出现，更新插件并重启 DSH |
+| No configuration page on the plugin details | ① Not restarted: restart DSH; ② Wrong profile: make sure the profile you started matches the install target; ③ No dsh-chatgpt-sub in `dsh --profile web --dump-config`: install again |
+| Plugin page or command line says "plugin not found" | Check the package name spelling first; if the package name does not resolve, install by repository address instead |
+| What got installed is not this fork's code | Most likely you entered the package name: it resolves to the upstream project on npm. Reinstall with this repository's address; after restarting DSH the plugin page says this is a fork build, with automatic updates kept off |
+| Plugin page says "this package declares no bundle" | You installed a repository whose root is not a package. This repository's root has always been a package; make sure you entered this repository, with an address that includes the latest commit |
+| Plugin page says "a dependency's install script needs your permission" / "build scripts pending approval" | The installed manifest declares `prepare` / `prepack` (this repository's current manifest has neither, only `prepublishOnly`). Reinstall from the repository address at the latest commit; if you really need to allow it, follow the prompt, add the line pnpm printed to `allowBuilds` in the profile's `pnpm-workspace.yaml`, and retry |
+| Command line says `profile "desktop" is managed exclusively by the Electron application` | The desktop client's profile cannot be changed from the CLI: install/uninstall via **Plugins → Add plugin** in the client |
+| Still not connected after browser authorization | Update the plugin, restart DSH yourself, then retry. The browser's success message appears only after DSH finishes connecting; if it fails, go back to the plugin page, note the error text, and provide the DSH version, the plugin's running version and the Windows version. Do not upload login files, full authorization URLs or account details |
+| Clicking bind does nothing / the browser does not open | ① Check that DSH pop-ups are allowed; ② restart DSH and try again |
+| Message "the local ChatGPT channel did not come up" | At plugin startup the local normalizing proxy did not manage to listen; restart DSH and try again; if it still fails, report it with the DSH version and the plugin version |
+| Authorization times out (5 minutes) | Click "Bind ChatGPT account" again; make sure the browser completed the authorization |
+| No ChatGPT in the model switcher after binding | Make sure the binding succeeded (the plugin page shows "Connected"); restart DSH so the route registration takes effect |
+| Conversation errors / model unavailable | The model list comes from the signed-in account; `subscription_sharing_*` means the plan, or this app's weekly quota, does not include it, see ChatGPT settings → Usage |
+| The info bar does not show the 5-hour/weekly percentages | The quota window needs a local `~/.codex/auth.json`; run `codex login` once and restart DSH. With only the official SIWC login, the info bar shows just the account/plan/expiry |
+| Install reports `pnpm not found` / "could not find pnpm" | Install pnpm: `npm i -g pnpm` or `corepack enable` |
+| Want to remove the plugin's influence entirely | Uninstall + restart DSH |
+| Binding reports "OpenAI refused this sign-in, the current region is not supported" | The authorization endpoint refused this request by region. On the plugin page's "Network proxy", choose "Use system proxy" or "Specify proxy port" (enter the local HTTP proxy port), save and retry directly; you can also keep using `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` from `~/.dsh/.env`, but that needs a **full DSH restart** |
+| The plugin page's "Network proxy" says automatic proxy scripts or SOCKS are not supported yet | This plugin only supports HTTP/HTTPS proxies. Look up the local HTTP port in your proxy software, then choose "Specify proxy port" in "Network proxy" and fill in host and port |
+| "Use system proxy" is selected but it shows a direct connection | The system has no HTTP proxy enabled and no usable proxy environment variables. Enable the system proxy in the system or proxy software first, or switch to "Specify proxy port" |
+| Binding reports "Connecting to OpenAI timed out" | The request got no response before the timeout. Check that this machine's network and proxy work, restart DSH and retry |
+| Binding reports "OpenAI domain name resolution failed" | The domain did not resolve to an address, usually because DNS is unavailable or poisoned. Check DNS or proxy settings and retry |
+| Binding reports "Connection refused, usually the local proxy is not running" | The target port refused the connection. When a proxy is configured, confirm the proxy process is running, then bind again |
+| Binding reports "Network to OpenAI unreachable" | The network layer is unreachable. Check network and proxy settings and retry |
+| Binding reports "The proxy disconnected before the encrypted connection was established" | The proxy cut the connection before the TLS handshake completed, most likely because it had just restarted, just switched nodes, or the link was interrupted by a middlebox. Confirm the proxy is stable or switch nodes, then retry |
+| Binding succeeded but it says "sign-in succeeded, but no models available to this account were read" | The model-list read during binding failed; handle it by the matching cause above and bind again |
+| Binding succeeded but it says "could not reach OpenAI while reading the model list" | That model-list request itself failed (for a reason not recognized yet). Check network and proxy and bind again |
+| Plugin page shows "automatic renewal failed" | Automatic renewal after the token expired did not succeed, usually because the network or proxy was unavailable at that moment. Check that the proxy is running and the network is reachable; DSH retries automatically, and restart DSH if needed |
+| Plugin page shows "connection refused during automatic renewal, usually the local proxy is not running" | The proxy port was not listening at renewal time. Start the proxy and wait for the next automatic renewal, or restart DSH to take effect immediately |
+| Plugin page shows "OpenAI domain name resolution failed during automatic renewal" | DNS could not resolve at renewal time. Check DNS or proxy settings and retry |
+| Plugin page shows "network to OpenAI unreachable during automatic renewal" | The network layer was unreachable at renewal time. Check network and proxy settings and retry |
+| Plugin page shows "OpenAI returned HTTP {status} during automatic renewal" | The server returned an error status code, usually a temporary server problem. Retry later; if it persists, update the plugin and restart DSH |
 
-## 与其他插件的关系
+## Relation to other plugins
 
-- **[Bottom Info Bar](https://github.com/SONGOAO25/dsh-bottom-info-bar)**：信息栏插件读取本插件保存的账号注册信息，显示已连接账号、套餐与有效期，并提供 ChatGPT 用量页入口。按应用的每周额度由 ChatGPT 设置管理；两者可独立安装，信息栏的 ChatGPT 区域需要本插件先绑定。
+- **[Bottom Info Bar](https://github.com/SONGOAO25/dsh-bottom-info-bar)**: the info bar plugin reads the account registration information saved by this plugin, shows the connected account, plan and expiry, and provides an entry to the ChatGPT usage page. Per-app weekly quota is managed in ChatGPT settings; the two can be installed independently, and the info bar's ChatGPT area needs this plugin bound first.
 
-## 网络代理
+## Network proxy
 
-插件页的「网络代理」卡片提供三种模式，保存后立即生效，不需要重启 DSH：
+The "Network proxy" card on the plugin page offers three modes; they take effect immediately after saving, with no DSH restart needed:
 
-- **直连**：本插件的出站请求直接连接，不经过系统、环境变量或全局设置的代理。
-- **走系统代理**：Windows 读取 WinINET 的 `ProxyEnable` / `ProxyServer` / `ProxyOverride`，macOS 读取 `scutil --proxy` 的 HTTP/HTTPS 代理与例外列表；系统没有可用的 HTTP 代理时，回退到 `HTTPS_PROXY`、`HTTP_PROXY`、`ALL_PROXY` 及对应的 `NO_PROXY` 环境变量。`localhost`、`127.0.0.1` 等本机地址始终直连。
-- **指定代理端口**：填写一个 HTTP 代理的主机（默认 `127.0.0.1`）和端口（1–65535）。适合本地代理软件提供的 HTTP 端口。
+- **Direct**: this plugin's outbound requests connect directly, bypassing any proxy from the system, environment variables or global settings.
+- **Use system proxy**: on Windows it reads WinINET's `ProxyEnable` / `ProxyServer` / `ProxyOverride`; on macOS it reads the HTTP/HTTPS proxy and exception list from `scutil --proxy`. When the system has no usable HTTP proxy, it falls back to the `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` environment variables and their matching `NO_PROXY`. Local addresses such as `localhost` and `127.0.0.1` always connect directly.
+- **Specify proxy port**: enter an HTTP proxy's host (default `127.0.0.1`) and port (1–65535). This suits the HTTP port provided by local proxy software.
 
-本插件自己的所有出站请求都经过这条设置：账号授权与令牌刷新/撤销、ID token 验签的 JWKS 拉取、模型列表、更新检查与安装包下载、Codex 额度续期，以及本地规范化代理发往 OpenAI 的上游请求。设置保存在插件数据目录（默认 `~/.dsh/dsh-chatgpt-sub/`，可用 `DSH_CHATGPT_DATA_DIR` 覆盖）的 `proxy.json`。此选项只接管本插件的请求，不改动 DSH 其他插件或子进程的代理设置。
+All of this plugin's own outbound requests go through this setting: account authorization and token refresh/revocation, the JWKS fetch for ID token signature verification, the model list, update checks and installer downloads, Codex quota renewal, and the upstream requests the local normalizing proxy sends to OpenAI. The setting is stored in `proxy.json` in the plugin data directory (default `~/.dsh/dsh-chatgpt-sub/`, overridable with `DSH_CHATGPT_DATA_DIR`). This option only takes over this plugin's requests and does not change the proxy settings of other DSH plugins or subprocesses.
 
-暂不支持自动代理脚本（PAC）、自动发现（WPAD）和 SOCKS 系统代理；检测到这些设置时界面会给出提示，此时请改用「指定代理端口」并填写本地代理的 HTTP 端口。
+Automatic proxy scripts (PAC), automatic discovery (WPAD) and SOCKS system proxies are not supported yet; when such settings are detected the UI shows a hint, and you should switch to "Specify proxy port" and enter the local proxy's HTTP port.

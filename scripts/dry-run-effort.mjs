@@ -1,7 +1,7 @@
-// 验收脚本（只读）：把你的 bind flag **复制**到临时目录，用桩替换凭据与设置，
-// 在独立进程里跑构建好的 host，打印它真正会写进 llm-pi-ai 的 chatgpt-siwc 路由。
-// 只输出模型 id 与档位，不打印令牌、邮箱或账号 id；不碰正在运行的 DSH。
-// 用法：node scripts/dry-run-effort.mjs
+// Acceptance script (read-only): **copies** your bind flag into a temp directory, replaces credentials and settings with stubs,
+// runs the built host in a separate process, and prints the chatgpt-siwc route it will really write into llm-pi-ai.
+// Only model ids and effort levels are printed, never tokens, emails or account ids; the running DSH is not touched.
+// Usage: node scripts/dry-run-effort.mjs
 import { copyFileSync, mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

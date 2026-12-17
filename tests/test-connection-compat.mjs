@@ -1,11 +1,11 @@
-// 回归：DSH 0.2.3 的 Connection 重构移除了 connection.requestRejection，
-// 插件路由 handler 无守卫直调 → TypeError → 全部路由被 catch 转成 500 internal error，
-// 设置页整体打不开（与 dsh-bottom-info-bar Issue #313 同根因，本仓此前漏修）。
-// 本测试钉死三件事：
-//   1) 宿主没有 requestRejection 时（新宿主形态），读/写路由都必须正常 200，绝不 500；
-//   2) 宿主仍提供 requestRejection 且返回 401 时（旧宿主），准入行为保持不变；
-//   3) 宿主仍提供 requestRejection 且放行时，路由正常 200。
-// 数据目录铁律：import 被测模块前先把 env 指向临时目录，绝不触碰真实用户数据。
+// Regression: DSH 0.2.3's Connection refactor removed connection.requestRejection,
+// the plugin route handler called it directly without a guard → TypeError → every route was caught and turned into a 500 internal error,
+// and the settings page could not open at all (same root cause as dsh-bottom-info-bar Issue #313; this repo had missed the fix).
+// This test pins down three things:
+//   1) When the host has no requestRejection (new host shape), both read/write routes must return 200, never 500;
+//   2) When the host still provides requestRejection and it returns 401 (old host), admission behavior stays unchanged;
+//   3) When the host still provides requestRejection and it admits, routes return 200 normally.
+// Data-directory rule: point env at a temporary directory before importing the module under test; never touch real user data.
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -19,7 +19,7 @@ process.env.DSH_CHATGPT_DATA_DIR = join(temporary, 'data')
 process.env.DSH_CHATGPT_AUTH = join(temporary, 'synthetic-auth.json')
 writeFileSync(process.env.DSH_CHATGPT_AUTH, '{"fixture":"preserve"}')
 process.env.DSH_CHATGPT_SELF_UPDATE = 'off'
-// 本测试无真实网络：任何出站都直接失败，路由层不应因此 500。
+// This test has no real network: any outbound call fails immediately, and the route layer must not turn that into a 500.
 globalThis.fetch = async () => { throw new Error('network disabled in connection-compat test') }
 
 async function boot(tag, connection) {
@@ -51,7 +51,7 @@ async function boot(tag, connection) {
 }
 
 try {
-  // ---------- 场景 1：DSH 0.2.3 新宿主——connection 没有 requestRejection ----------
+  // ---------- Scenario 1: DSH 0.2.3 new host — connection has no requestRejection ----------
   {
     const { server, request } = await boot('new-host', {})
     const read = await request('getUpdateState')
@@ -60,7 +60,7 @@ try {
     assert.equal(write.status, 200, 'new host without requestRejection: mutating route must be 200, got ' + write.status)
     server.close()
   }
-  // ---------- 场景 2：旧宿主——requestRejection 返回 401 ----------
+  // ---------- Scenario 2: old host — requestRejection returns 401 ----------
   {
     const { server, request } = await boot('old-host-reject', { requestRejection: () => 401 })
     const read = await request('getUpdateState')
@@ -68,7 +68,7 @@ try {
     assert.equal(read.data.error, 'authentication required')
     server.close()
   }
-  // ---------- 场景 3：旧宿主——requestRejection 放行 ----------
+  // ---------- Scenario 3: old host — requestRejection admits ----------
   {
     const { server, request } = await boot('old-host-admit', { requestRejection: () => undefined })
     const read = await request('getUpdateState')
@@ -80,5 +80,5 @@ try {
   globalThis.fetch = originalFetch
   rmSync(temporary, { recursive: true, force: true })
 }
-// 插件 boot 后有常驻句柄（与 test-siwc-flow 同款收尾）：断言全过才走到这里，显式退出。
+// The plugin has a persistent handle after boot (same cleanup as test-siwc-flow): we only get here if all assertions passed, so exit explicitly.
 process.exit(0)

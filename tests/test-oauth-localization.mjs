@@ -1,4 +1,4 @@
-// 授权回调页只渲染字典里的文案，不把回调参数带进 HTML；13 种语言都有新错误码。
+// The authorization callback page renders only text from the dictionary and does not carry callback parameters into HTML; all 13 languages have the new error codes.
 import assert from 'node:assert/strict'
 import { LOCALES } from '../src/locales.js'
 import { respondOAuthPage } from '../src/host.js'

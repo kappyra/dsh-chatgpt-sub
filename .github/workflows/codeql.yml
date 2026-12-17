@@ -6,7 +6,7 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    - cron: '0 3 * * 1'  # 每周一凌晨 3 点
+    - cron: '0 3 * * 1'  # Every Monday at 3 a.m.
 
 jobs:
   analyze:

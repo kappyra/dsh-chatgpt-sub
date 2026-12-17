@@ -1,17 +1,17 @@
-// dsh-chatgpt-sub — 发布链契约（2026-09-24 全自动化补丁）
-// 覆盖：
-//   1) release-please / auto-merge 优先使用 AUTOMATION_TOKEN（PAT），未配置时回退
-//      GITHUB_TOKEN —— 默认 token 的 push 不触发 workflow、推的发布分支不被
-//      pull_request 信任，会让「全自动发布」断成两截
-//   2) 发布 PR（同仓 release-please-- 分支）也在 auto-merge 覆盖范围内
-//   3) 需要时能手动补跑：release-please / ci 都保留 workflow_dispatch
-//   4) npm 发布认证走 Trusted Publishing（OIDC）：无长期密钥，job 必须拿到
-//      id-token: write。（2026-10-13 从 granular token 换回 OIDC：token 的
-//      stage-only 权限会把版本静默放进待审队列，而 npm 已公告 token 直接
-//      发布将于 2027-01 移除）
-//   5) 框架对齐（2026-10-13）：发版配置的唯一出处是 release-please-config.json，
-//      标签格式 vX.Y.Z 不带组件名前缀，清单与 package.json 版本一致，
-//      框架记录写在 CONTRIBUTING.md
+// dsh-chatgpt-sub — release chain contract (2026-09-24 full-automation patch)
+// Covers:
+//   1) release-please / auto-merge prefer AUTOMATION_TOKEN (PAT) and fall back when it is not configured
+//      to GITHUB_TOKEN — pushes with the default token do not trigger workflows, and the release branch it pushes is not
+//      trusted by pull_request, which splits "fully automatic release" in two
+//   2) release PRs (release-please-- branches in the same repo) are covered by auto-merge too
+//   3) manual re-runs when needed: release-please / ci both keep workflow_dispatch
+//   4) npm publish authentication uses Trusted Publishing (OIDC): no long-lived secret, and the job must get
+//      id-token: write. (2026-10-13 switched back from a granular token to OIDC: the token's
+//      stage-only permission silently puts the version into the review queue, and npm has announced that direct
+//      token publishing will be removed in 2027-01)
+//   5) framework alignment (2026-10-13): the single source of release config is release-please-config.json,
+//      tags use the vX.Y.Z format without a component-name prefix, the manifest and package.json agree on the version,
+//      and the framework record lives in CONTRIBUTING.md
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -20,8 +20,8 @@ import { fileURLToPath } from 'node:url'
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const read = (relative) => readFileSync(join(root, relative), 'utf8')
 
-// fork 构建没有上游那条发版链：release-please / 自动合并 / npm 发布 / npm 复查都被移除。
-// 这条契约只对上游仓库成立，fork 里跳过（而不是伪造一套假的流水线）。
+// Fork builds have no upstream release chain: release-please / auto-merge / npm publish / npm verify are all removed.
+// This contract holds only for the upstream repository; it is skipped in forks (rather than faking a pipeline).
 const pkg = JSON.parse(read('package.json'))
 if (pkg.dshFork === true) {
   console.log('SKIP  发布链契约：fork 构建不发布 npm，上游发版流水线已移除')
@@ -32,19 +32,19 @@ const releasePlease = read('.github/workflows/release-please.yml')
 const autoMerge = read('.github/workflows/auto-merge-own.yml')
 const ci = read('.github/workflows/ci.yml')
 
-// ---------- 1. PAT 优先、GITHUB_TOKEN 兜底 ----------
+// ---------- 1. PAT first, GITHUB_TOKEN as fallback ----------
 assert.ok(releasePlease.includes('secrets.AUTOMATION_TOKEN || github.token'),
   'release-please must run on AUTOMATION_TOKEN, falling back to github.token')
 assert.ok(autoMerge.includes('secrets.AUTOMATION_TOKEN || secrets.GITHUB_TOKEN'),
   'auto-merge must merge with AUTOMATION_TOKEN, falling back to GITHUB_TOKEN')
 
-// 发版 PR 也走自动合并（2026-10-14 用户拍板全自动：自动审核 / 自动批准 / 自动合并 /
-// 自动发版）。人工闸门撤掉后，v2.0.0 那种误发的根因改由 tests/test-source-guards.mjs
-// 的机器守卫在 CI 里拦住 —— 所以这里同时钉住「闸门确实撤了」和「守卫确实在跑」。
+// Release PRs are auto-merged too (2026-10-14 the user decided on full automation: auto-review / auto-approve / auto-merge /
+// auto-release). With the human gate gone, the root cause of mistaken releases like v2.0.0 is now blocked in CI by the machine
+// guards in tests/test-source-guards.mjs — so this pins both "the gate is really gone" and "the guards really run".
 assert.ok(autoMerge.includes('github.event.pull_request.user.login == github.repository_owner'),
   'only owner PRs auto-merge');
 assert.ok(autoMerge.includes('github.event.pull_request.draft == false'), 'draft PRs must not auto-merge');
-// 只看 if: 条件本身 —— 文件头的说明文字里仍会提到这些字符串（解释为什么撤掉它们）。
+// Only look at the if: condition itself — the explanatory header still mentions these strings (to explain why they were removed).
 const autoMergeCondition = autoMerge.split('if: >-')[1]?.split('runs-on:')[0] ?? ''
 for (const gone of ["release-please--", 'autorelease', 'chore(main): release ']) {
   assert.ok(!autoMergeCondition.includes(gone),
@@ -56,19 +56,19 @@ assert.ok(read('tests/run-all.mjs').includes('test-source-guards.mjs'),
   'the guards must actually run in CI');
 assert.ok(/fetch-depth:\s*0/.test(ci), 'the metadata guard needs the full history in CI');
 
-// ---------- 3. 手动补跑入口保留 ----------
+// ---------- 3. Manual re-run entry kept ----------
 for (const [name, text] of [['release-please.yml', releasePlease], ['ci.yml', ci]]) {
   assert.ok(/^\s*workflow_dispatch:/m.test(text), name + ' must keep a workflow_dispatch fallback entry')
 }
 
-// ---------- 4. 发布链不碰 npm ----------
+// ---------- 4. The release chain does not touch npm ----------
 assert.ok(!releasePlease.includes('npm publish'), 'release-please must not publish to npm')
 
 console.log('发布链契约测试全部通过')
 
 const publish = read('.github/workflows/publish-npm.yml');
 const verify = read('.github/workflows/verify-npm-release.yml');
-// 认证走 npm Trusted Publishing（OIDC）：没有长期密钥可以泄漏、过期或被撤销。
+// Authentication uses npm Trusted Publishing (OIDC): no long-lived secret can leak, expire or be revoked.
 assert.ok(/^\s*id-token:\s*write\s*$/m.test(publish), 'publish must request id-token: write for trusted publishing');
 assert.ok(!publish.includes('NODE_AUTH_TOKEN'), 'trusted publishing must not read NODE_AUTH_TOKEN');
 assert.ok(!publish.includes('DSH_CHATGPT_SUB_NPM_TOKEN'),
@@ -86,7 +86,7 @@ assert.ok(verify.includes('node scripts/verify-npm-publication.mjs'), 'public av
 assert.ok(/^\s*schedule:/m.test(verify),
   'verify-npm-release must keep a scheduled sentinel: a publish job that reports green without a public package must still be caught');
 
-// ---------- 5. 框架对齐：发版配置唯一出处 + 标签格式 + 框架记录 ----------
+// ---------- 5. Framework alignment: single source of release config + tag format + framework record ----------
 const rpConfig = JSON.parse(read('release-please-config.json'));
 assert.equal(rpConfig['include-component-in-tag'], false, 'tags must not carry a component prefix');
 assert.equal(rpConfig.packages['.'].component, 'dsh-chatgpt-sub', 'the release component is the package name');

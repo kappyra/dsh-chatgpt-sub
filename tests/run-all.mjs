@@ -1,5 +1,5 @@
-// dsh-chatgpt-sub — 全量测试入口
-// 用法：node tests/run-all.mjs（或 npm test）
+// dsh-chatgpt-sub — full test entry point
+// Usage: node tests/run-all.mjs (or npm test)
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'

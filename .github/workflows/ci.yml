@@ -4,9 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
-  # 手动补跑：任何分支（含 main）都能手动跑一遍 CI。注意它不能顶替发布 PR 的
-  # 必需检查——workflow_dispatch 的运行不挂在 PR 上；要解除 BLOCKED，得让 owner
-  # 重新触发 pull_request（gh pr close && gh pr reopen，见 CONTRIBUTING.md）。
+  # Manual re-run: CI can be run by hand on any branch (including main). Note that it cannot
+  # replace a release PR's required checks — a workflow_dispatch run is not attached to the PR;
+  # to clear BLOCKED, the owner has to re-trigger pull_request (gh pr close && gh pr reopen,
+  # see CONTRIBUTING.md).
   workflow_dispatch:
 
 jobs:
@@ -18,8 +19,9 @@ jobs:
       - name: Require Windows sign-in checks to pass
         if: needs.windows-oauth.result != 'success'
         run: exit 1
-      # fetch-depth: 0 —— tests/test-source-guards.mjs 的发布元数据守卫要与基线做完整
-      # diff，才能判断本 PR 有没有手工改版本号；浅克隆会让它取不到基线而跳过检查。
+      # fetch-depth: 0 — the release metadata guard in tests/test-source-guards.mjs needs a full
+      # diff against the baseline to tell whether this PR changed the version by hand; a shallow
+      # clone would leave it without a baseline and skip the check.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0

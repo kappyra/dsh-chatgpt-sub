@@ -1,12 +1,12 @@
-// Bottom Info Bar — 自更新引擎单测（src/self-update.js）
-// 用法：node tests/test-self-update.mjs
+// Bottom Info Bar — self-update engine unit tests (src/self-update.js)
+// Usage: node tests/test-self-update.mjs
 //
-// 为什么单独一个文件：自更新在真实运行时会下载 tarball 并替换插件自己的包文件，所以整个测试套件里
-// host 侧一律关闭（DSH_CHATGPT_SELF_UPDATE=off，见 tests/run-all.mjs）。引擎本身在这里用
-// 桩依赖直接单测 —— 不发真实网络请求、不碰真实包目录、不动真实数据目录。
+// Why a separate file: at real runtime self-update downloads a tarball and replaces the plugin's own package files, so across the whole test suite
+// the host side is always disabled (DSH_CHATGPT_SELF_UPDATE=off, see tests/run-all.mjs). The engine itself is unit-tested here with
+// stub dependencies directly — no real network requests, no touching the real package or data directories.
 //
-// 覆盖 docs/DECISIONS-AUTO-UPDATE.md §5 的 7 条验收标准，外加两条真实世界必须成立的行为：
-// 「内存运行版本 vs 磁盘版本」分离、以及「重启后待重启提示自动消失」。
+// Covers the 7 acceptance criteria in docs/DECISIONS-AUTO-UPDATE.md §5, plus two behaviors that must hold in the real world:
+// the separation of "in-memory running version vs on-disk version", and "the restart-pending notice disappears by itself after a restart".
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -35,8 +35,8 @@ let passed = 0
 let failed = 0
 let skipped = 0
 const failures = []
-// 备份剪枝/回滚相关用例直接构造引擎：显式声明归属为自己，测的是剪枝与回滚机制，
-// 不是 install-owner 的归属策略。
+// Backup-pruning/rollback cases construct the engine directly: ownership is explicitly declared as self, since what is tested is the pruning and rollback mechanics,
+// not install-owner's ownership policy.
 const SELF_OWNED = { owner: 'self', reason: null, spec: '^1.0.0', selfUpdateAllowed: true, manifest: null, field: null }
 
 function ok(label, fn) {
@@ -67,7 +67,7 @@ function sha256(file) {
   return createHash('sha256').update(readFileSync(file)).digest('hex')
 }
 
-// ---------- tar / gzip 构造（只为造出 npm 形态的 tarball 供解析） ----------
+// ---------- tar / gzip construction (only to produce npm-shaped tarballs for parsing) ----------
 
 function octalField(value, length) {
   return value.toString(8).padStart(length - 1, '0') + '\0'
@@ -81,7 +81,7 @@ function tarHeader(name, size, typeflag, prefix) {
   header.write(octalField(0, 8), 116, 8, 'utf8')
   header.write(octalField(size, 12), 124, 12, 'utf8')
   header.write(octalField(0, 12), 136, 12, 'utf8')
-  header.write('        ', 148, 8, 'utf8') // 校验和位置先填空格再回填
+  header.write('        ', 148, 8, 'utf8') // fill the checksum slot with spaces first, then write it back
   header.write(typeflag, 156, 1, 'utf8')
   header.write('ustar\0', 257, 6, 'utf8')
   header.write('00', 263, 2, 'utf8')
@@ -100,7 +100,7 @@ function tarEntry(name, data, typeflag = '0', prefix) {
   return Buffer.concat(chunks)
 }
 
-// pax 记录是「总长度 key=value\n」，长度字段自身占位会随位数变化，迭代到稳定。
+// A pax record is "<total length> key=value\n"; the length field's own width changes with the number of digits, so iterate until stable.
 function paxRecord(key, value) {
   const body = key + '=' + value + '\n'
   let length = body.length + 2
@@ -152,9 +152,9 @@ function bufferResponse(buffer) {
   }
 }
 
-// ---------- 装置 ----------
+// ---------- Fixtures ----------
 
-// 仿真实安装形态：packageDir 落在 profile 的 node_modules 里，profile 自身另有 package.json 与 lockfile。
+// Mimics a real installation shape: packageDir lives in the profile's node_modules, and the profile has its own package.json and lockfile.
 function makeFixture(options) {
   const opts = options || {}
   const base = mkdtempSync(join(tmpdir(), 'bib-self-update-'))
@@ -191,7 +191,7 @@ function makeFixture(options) {
   }
 }
 
-// 造一个「版本号 = version」的完整 payload，返回 { files, tarball, integrity }
+// Build a complete payload with "version number = version", returning { files, tarball, integrity }
 function makePayload(version, extra) {
   const files = [
     { path: 'package.json', data: Buffer.from(JSON.stringify({ name: PACKAGE_NAME, version }, null, 2) + '\n') },
@@ -213,9 +213,9 @@ function makeUpdater(fixture, options) {
     packageDir: fixture.packageDir,
     dataDir: fixture.dataDir,
     runningVersion: opts.runningVersion || '1.0.0',
-    // 夹具里的 profile 用的是 github: 钉提交（真实安装形态之一），按 install-owner 的判定
-    // 归属在包管理器手上 —— 引擎会跳过安装。这里显式声明「本次归属为自己」，因为本文件测的
-    // 是引擎机制（下载/校验/替换/备份/回滚），归属策略本身由 tests/test-install-owner.mjs 覆盖。
+    // The fixture's profile uses a github: pinned commit (one of the real installation shapes); by install-owner's determination
+    // ownership lies with the package manager — the engine skips installation. Here ownership is explicitly declared as self, because this file tests
+    // engine mechanics (download/verify/replace/backup/rollback); the ownership policy itself is covered by tests/test-install-owner.mjs.
     installOwner: opts.installOwner || { owner: 'self', reason: null, spec: '^1.0.0', selfUpdateAllowed: true, manifest: null, field: null },
     autoInstallAllowed: opts.autoInstallAllowed,
     keepBackups: opts.keepBackups,
@@ -241,7 +241,7 @@ function makeUpdater(fixture, options) {
 }
 
 // =====================================================================================
-// 1. 语义化版本比较严格（验收 1 的前置）
+// 1. Strict semver comparison (prerequisite for acceptance criterion 1)
 // =====================================================================================
 ok('parseSemver 只认 x.y.z（可带 v 前缀），预发布/缺段一律 null', () => {
   assert.deepEqual(parseSemver('1.2.3'), [1, 2, 3])
@@ -259,13 +259,13 @@ ok('compareSemver：严格三档，非法输入按「不高于」处理（宁可
   assert.equal(compareSemver('1.2.4', '1.2.4'), 0)
   assert.equal(compareSemver('2.0.0', '1.99.99'), 1)
   assert.equal(compareSemver('1.10.0', '1.9.0'), 1)
-  // 预发布版本解析失败 → 返回 0 → runOnce 里 <= 0 会跳过：绝不把用户升到预发布版
+  // A prerelease fails to parse → returns 0 → runOnce skips on <= 0: never upgrade the user to a prerelease
   assert.equal(compareSemver('1.2.3-rc.1', '1.2.3'), 0)
   assert.equal(compareSemver('garbage', '1.2.3'), 0)
 })
 
 // =====================================================================================
-// 2. 路径安全（验收 4）
+// 2. Path safety (acceptance criterion 4)
 // =====================================================================================
 ok('resolveSafePath 拒绝绝对路径 / 盘符 / .. / . / 空段 / NUL', () => {
   const base = '/tmp/pkg'
@@ -297,16 +297,16 @@ ok('isAllowedPayloadPath 只管白名单：源码 / 测试 / .git / node_modules
 })
 
 ok('白名单覆盖 package.json 的 files 全部分发内容（新增分发根必须显式加白名单）', () => {
-  // 这条是「静默失效」的守门人：若往 files 里加了新目录却没加进 PAYLOAD_ROOTS，
-  // 自更新会悄悄不更新那部分文件，只有这条断言会红。
+  // This guards against "silent failure": if a new directory is added to files but not to PAYLOAD_ROOTS,
+  // self-update silently stops updating those files, and only this assertion turns red.
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   assert.ok(pkg.files.length >= 5, 'files whitelist unexpectedly short')
   for (const entry of pkg.files) {
-    // 一条分发声明可能是文件（LICENSE）、带通配（locale/*.json）或目录（lib）；
-    // 只要「原样 / 通配展开后 / 当作目录」任一形态被白名单覆盖，就算这条分发内容可被自更新。
+    // A distribution entry may be a file (LICENSE), a glob (locale/*.json) or a directory (lib);
+    // as long as any form — as-is / after glob expansion / treated as a directory — is covered by the whitelist, that distribution content counts as updatable.
     const candidates = [entry]
-    // 通配条目（如 locale/*.json）展开成一个真实路径再验白名单；用 /g 全局替换：
-    // 只替换首个星号是 CodeQL js/incomplete-sanitization 抓到的写法（一个条目里可能有多个 *）。
+    // Expand a glob entry (e.g. locale/*.json) into one real path, then check the whitelist; use /g for the global replace:
+    // replacing only the first asterisk is the pattern CodeQL js/incomplete-sanitization flags (an entry may contain several *).
     if (entry.includes('*')) candidates.push(entry.replace(/\*/g, 'en'))
     candidates.push(entry + '/sample.js')
     assert.ok(
@@ -317,7 +317,7 @@ ok('白名单覆盖 package.json 的 files 全部分发内容（新增分发根�
 })
 
 // =====================================================================================
-// 3. tar 解析（含 pax 长路径与前缀字段）
+// 3. tar parsing (including pax long paths and prefix fields)
 // =====================================================================================
 ok('extractPackageFiles 只取 package/ 前缀并剥掉它，忽略其它前缀', () => {
   const tarball = gzipSync(tarArchive([
@@ -346,7 +346,7 @@ ok('parseTar 支持 pax 扩展头（长路径），且 pax 头本身不作为文
 })
 
 // =====================================================================================
-// 4. 校验先行：任一不符都不落盘（验收 2）
+// 4. Verification first: nothing is written to disk if any check fails (acceptance criterion 2)
 // =====================================================================================
 ok('verifyPayload：name 不符 / version 不符 / 非 semver / 缺 package.json 全部抛出', () => {
   const good = [{ path: 'package.json', data: Buffer.from(JSON.stringify({ name: PACKAGE_NAME, version: '1.1.0' })) }]
@@ -383,7 +383,7 @@ ok('verifyPayload：白名单外文件与逃逸路径都被拒绝（lib/../ 也�
   ]))
   assert.throws(() => verifyPayload(withSource, { version: '1.1.0' }), /path not allowed: src\/host\.js/)
 
-  // 前缀看着合法（lib/），展开后却逃出包目录 —— 白名单放行、resolveSafePath 必须拦住
+  // The prefix looks legal (lib/) but escapes the package directory after resolution — the whitelist lets it through, resolveSafePath must block it
   const escaping = [
     { path: 'package.json', data: Buffer.from(JSON.stringify({ name: PACKAGE_NAME, version: '1.1.0' })) },
     { path: 'lib/../../../../etc/passwd', data: Buffer.from('pwned') },
@@ -392,7 +392,7 @@ ok('verifyPayload：白名单外文件与逃逸路径都被拒绝（lib/../ 也�
 })
 
 // =====================================================================================
-// 5. 替换中途失败要回滚（验收 3）
+// 5. A failure midway through replacement must roll back (acceptance criterion 3)
 // =====================================================================================
 ok('applyPayload：写入中途失败 → 包目录完整回到替换前，且无临时文件残留', () => {
   const fx = makeFixture()
@@ -404,7 +404,7 @@ ok('applyPayload：写入中途失败 → 包目录完整回到替换前，且�
     const backupDir = join(fx.dataDir, 'update-backup', 'broken')
     const files = [
       { path: 'lib/index.js', data: Buffer.from('// partial write\n') },
-      { path: 'lib/broken.js', data: null }, // 触发 writeFileSync 抛错，模拟「替换到一半失败」
+      { path: 'lib/broken.js', data: null }, // make writeFileSync throw, simulating "replacement failed halfway"
     ]
     assert.throws(() => applyPayload(files, { packageDir: fx.packageDir, backupDir }))
     assert.equal(readFileSync(join(fx.packageDir, 'lib', 'index.js'), 'utf8'), before.index, '已写入的文件必须回滚')
@@ -438,8 +438,8 @@ ok('applyPayload：包内中间目录是符号链接时拒绝，绝不沿链接�
     try {
       symlinkSync(outside, join(fx.packageDir, 'lib'), 'dir')
     } catch (error) {
-      // Windows 默认不给普通用户 SeCreateSymbolicLinkPrivilege（开发模式除外）：
-      // 造不出符号链接就等于这条防线在本机无法被检验，明确跳过而不是判失败。
+      // Windows does not grant ordinary users SeCreateSymbolicLinkPrivilege by default (except in developer mode):
+      // if a symlink cannot be created, this defense line cannot be exercised on this machine, so skip explicitly instead of failing.
       if (error && (error.code === 'EPERM' || error.code === 'EACCES')) {
         skipped += 1
         console.log('SKIP  applyPayload：包内中间目录是符号链接时拒绝（平台不允许创建符号链接）')
@@ -460,7 +460,7 @@ ok('applyPayload：包内中间目录是符号链接时拒绝，绝不沿链接�
 })
 
 // =====================================================================================
-// 6. 只升不降（验收 1）
+// 6. Upgrade only, never downgrade (acceptance criterion 1)
 // =====================================================================================
 await okAsync('远端版本等于运行中版本 → 不下载、不替换、不写待重启状态', async () => {
   const fx = makeFixture({ version: '1.0.0' })
@@ -491,10 +491,10 @@ await okAsync('远端版本低于运行中版本 → 同样跳过（防误回退
 })
 
 // =====================================================================================
-// 6b. 校验链上不允许「静默跳过」（安全纵深：fail closed）
+// 6b. No "silent skip" allowed in the verification chain (defense in depth: fail closed)
 // =====================================================================================
-// 背景：本模块会替换自己的全部文件，所以任何"看不懂就放过去"的分支都是缺口。
-// 两条曾经的真实缺口：① 远端版本号未校验就被拼进下载地址；② 校验值缺失/算法不认识时静默跳过校验。
+// Background: this module replaces all of its own files, so any branch that "passes things it cannot understand" is a hole.
+// Two real past holes: (1) the remote version was concatenated into the download URL without validation; (2) verification was silently skipped when the integrity value was missing or the algorithm unknown.
 await okAsync('远端版本不是规范 semver → 视为没有新版本，绝不把它拼进下载地址', async () => {
   const fx = makeFixture({ version: '1.0.0' })
   try {
@@ -529,12 +529,12 @@ ok('verifyPayload 拒绝看不懂的校验算法（给了校验值就必须验�
     () => verifyPayload(files, { integrity: 'sha1-deadbeef', version: '1.2.0', tarball: payload.tarball }),
     /unsupported algorithm/,
   )
-  // 对照组：正确的 sha512 校验值照常通过（拒绝的是"看不懂"，不是"校验"本身）
+  // Control group: a correct sha512 integrity value passes as usual (what is rejected is "cannot understand", not "verification" itself)
   assert.equal(verifyPayload(files, { integrity: payload.integrity, version: '1.2.0', tarball: payload.tarball }).version, '1.2.0')
 })
 
 // =====================================================================================
-// 7. 正常升级：替换 + 校验 + 备份 + 状态
+// 7. Normal upgrade: replace + verify + backup + state
 // =====================================================================================
 await okAsync('正常升级：替换包内文件、留下备份、记录待重启，且运行中版本不变', async () => {
   const fx = makeFixture({ version: '1.0.0' })
@@ -547,14 +547,14 @@ await okAsync('正常升级：替换包内文件、留下备份、记录待重�
     assert.equal(state.pendingVersion, '1.1.0')
     assert.equal(state.lastError, null)
     assert.equal(state.updatedAt, 1758800000000)
-    // 磁盘已换新
+    // Disk already has the new version
     assert.equal(JSON.parse(readFileSync(join(fx.packageDir, 'package.json'), 'utf8')).version, '1.1.0')
     assert.equal(readFileSync(join(fx.packageDir, 'lib', 'index.js'), 'utf8'), '// host 1.1.0\n')
     assert.equal(readFileSync(join(fx.packageDir, 'lib', 'client.js'), 'utf8'), '// client 1.1.0\n')
-    // 备份里是旧内容
+    // The backup holds the old content
     const backupManifest = join(fx.dataDir, 'update-backup', '1.1.0', 'package.json')
     assert.equal(JSON.parse(readFileSync(backupManifest, 'utf8')).version, '1.0.0')
-    // 内存仍在跑旧版本：这正是「必须提示重启」的原因
+    // Memory is still running the old version: this is exactly why "restart required" must be shown
     const view = updater.getState()
     assert.equal(view.runningVersion, '1.0.0')
     assert.equal(view.diskVersion, '1.1.0')
@@ -568,14 +568,14 @@ await okAsync('升级后状态落盘，重启（新实例、新运行版本）�
     const payload = makePayload('1.1.0')
     const first = makeUpdater(fx, { payload, latestVersion: '1.1.0' })
     await first.updater.run()
-    // 模拟重启：磁盘已是 1.1.0，宿主加载到的运行版本也就是 1.1.0
+    // Simulate a restart: disk is already 1.1.0, so the running version the host loads is 1.1.0 too
     const second = makeUpdater(fx, { payload, latestVersion: '1.1.0', runningVersion: '1.1.0' })
     second.updater.loadState()
     const view = second.updater.getState()
     assert.equal(view.pendingVersion, '1.1.0')
     assert.equal(view.diskVersion, '1.1.0')
     assert.equal(view.updated, false, '重启后 pendingVersion === runningVersion，提示必须消失')
-    // 下次启动再跑一次：磁盘已是新版，不该重复下载
+    // Run again on the next start: disk already has the new version, so it must not download again
     const after = await second.updater.run()
     assert.equal(after.pendingVersion, '1.1.0')
     assert.equal(second.requests.length, 1, '磁盘已是新版，只查版本、不重复下载')
@@ -584,7 +584,7 @@ await okAsync('升级后状态落盘，重启（新实例、新运行版本）�
 })
 
 // =====================================================================================
-// 8. 校验失败不破坏现有安装（验收 2 的落盘侧）
+// 8. A verification failure does not damage the existing installation (the disk side of acceptance criterion 2)
 // =====================================================================================
 await okAsync('完整性问题：不落盘、状态记失败，现有安装与账单数据都不受影响', async () => {
   const fx = makeFixture({ version: '1.0.0' })
@@ -597,8 +597,8 @@ await okAsync('完整性问题：不落盘、状态记失败，现有安装与�
       latestIntegrity: 'sha512-' + Buffer.alloc(64).toString('base64'),
     })
     const state = await updater.run()
-    // 状态里存的是归一后的原因代号（界面据此翻译成人话，不再把英文报错甩给用户）；
-    // 原始报错必须同时进审计日志，否则排查线索断了。2026-09-25 第三轮起如此。
+    // State stores the normalized reason code (the UI translates it into plain language instead of throwing raw English errors at the user);
+    // the raw error must also go to the audit log, or the troubleshooting trail is broken. This has been so since the third round on 2026-09-25.
     assert.equal(state.lastError, 'integrity-mismatch')
     assert.match(readFileSync(join(fx.dataDir, 'update-log.jsonl'), 'utf8'), /integrity mismatch/)
     assert.equal(state.pendingVersion, null)
@@ -654,7 +654,7 @@ await okAsync('registry 404（包不存在）：不抛错、不落盘', async ()
 })
 
 // =====================================================================================
-// 9. 不碰依赖树（验收 5）
+// 9. Does not touch the dependency tree (acceptance criterion 5)
 // =====================================================================================
 await okAsync('更新只改插件包自身：profile 的 package.json / pnpm-lock.yaml 字节不变', async () => {
   const fx = makeFixture({ version: '1.0.0' })
@@ -675,19 +675,19 @@ await okAsync('更新只改插件包自身：profile 的 package.json / pnpm-loc
 })
 
 ok('源码级证据：引擎自身不引入子进程 / 包管理器，不触碰 profile 清单', () => {
-  // 只看代码，不看注释 —— 文件头部的说明文字本身就在讲「绝不执行 pnpm」，那不是调用。
+  // Look only at code, not comments — the explanatory text at the top of the file itself talks about "never run pnpm", which is not a call.
   const code = readFileSync(join(root, 'src', 'self-update.js'), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/^\s*\/\/.*$/gm, '')
   assert.doesNotMatch(code, /child_process|execSync|spawnSync|execFile/, '自更新不许执行子进程')
   assert.doesNotMatch(code, /\bpnpm\b|\bnpm\s+install\b|\byarn\b|\bnpx\b/, '自更新不许调用包管理器')
   assert.doesNotMatch(code, /pnpm-lock\.yaml|profiles[\/\\]/, '自更新不许触碰 profile 清单')
-  // 允许操作的根：只有包目录内白名单
+  // Allowed roots for operations: only the whitelist inside the package directory
   assert.match(code, /const PAYLOAD_ROOTS = \['lib\/', 'locale\/', 'docs\/'\]/)
 })
 
 // =====================================================================================
-// 10. 可关闭（验收 6）
+// 10. Can be turned off (acceptance criterion 6)
 // =====================================================================================
 await okAsync('关闭自动更新后：只查版本、不下载、不替换，并给出 skipped 原因', async () => {
   const fx = makeFixture({ version: '1.0.0' })
@@ -750,7 +750,7 @@ await okAsync('手动检查可以越过开关（用户显式要求时才下载�
 })
 
 // =====================================================================================
-// 11. 回滚
+// 11. Rollback
 // =====================================================================================
 await okAsync('回滚：恢复备份内容、清掉待重启状态', async () => {
   const fx = makeFixture({ version: '1.0.0' })
@@ -782,7 +782,7 @@ ok('回滚的两条兜底：没有待重启版本 / 备份缺失，都返回可�
 })
 
 // =====================================================================================
-// 12. 并发与日志
+// 12. Concurrency and logging
 // =====================================================================================
 await okAsync('并发调用复用同一次运行（不会重复下载）', async () => {
   const fx = makeFixture({ version: '1.0.0' })
@@ -834,31 +834,31 @@ await okAsync('备份只保留最近 keepBackups 份，不无限占用户空间'
 
 
 // =====================================================================================
-// 16. 2026-10-13：重启方向的三种说法（用户报「运行中的版本已是最新，界面却显示已回滚到旧」）
+// 16. 2026-10-13: three wordings for the restart direction (user reported "the running version is the latest, yet the UI says it was rolled back to an old one")
 // =====================================================================================
-// 现场：磁盘被插件之外的东西换成旧版（DSH 自己的插件安装、手动装旧包都算），引擎里根本没有回滚记录。
-// host 原来只按「磁盘版本 < 运行中版本」就套用「已回滚到上一版 X。」，于是从没点过回滚的用户会看到
-// 一句他没做过的动作，而事实行的「运行中版本」还停在新版 —— 界面自己在说两套话。
-// 现在方向分三种：update（磁盘已是新版）/ rollback（用户真点过回滚）/ downgrade（磁盘变旧了，但不是他）。
+// Scene: the disk was swapped to an old version by something other than the plugin (DSH's own plugin install, a manual install of an old package, etc.); the engine has no rollback record at all.
+// The host used to apply "Rolled back to the previous version X." whenever "disk version < running version", so a user who never clicked rollback would see
+// an action he never performed, while the fact row's "running version" still showed the new version — the UI was contradicting itself.
+// Now the direction is one of three: update (disk already has the new version) / rollback (the user actually clicked rollback) / downgrade (disk got older, but not by him).
 ok('重启方向三分类：磁盘变旧且没有回滚记录时是 downgrade，绝不冒充用户回滚', () => {
-  // 正常升级：磁盘已是新版
+  // Normal upgrade: disk already has the new version
   assert.equal(classifyRestart({ diskVersion: '1.1.0', runningVersion: '1.0.0', holdVersion: null }), 'update')
-  // 版本一致：没有任何待重启
+  // Versions match: nothing pending a restart
   assert.equal(classifyRestart({ diskVersion: '1.0.0', runningVersion: '1.0.0', holdVersion: null }), null)
-  // 用户真回滚过：holdVersion 正是被回滚掉的、也就是内存里正在跑的那个版本
+  // The user really rolled back: holdVersion is exactly the version that was rolled back, i.e. the one running in memory
   assert.equal(classifyRestart({ diskVersion: '1.0.0', runningVersion: '1.1.0', holdVersion: '1.1.0' }), 'rollback')
-  // 磁盘被外部换成旧版：没有凭据就是 downgrade（用户报的那一次就是这个形状）
+  // Disk swapped to an old version externally: without evidence it is a downgrade (the case the user reported had exactly this shape)
   assert.equal(classifyRestart({ diskVersion: '0.5.0', runningVersion: '0.6.0', holdVersion: null }), 'downgrade')
-  // 有暂缓版本、但它不是正在跑的那个：仍然不算「用户回滚了这一次」
+  // A held version exists but is not the running one: still not "the user rolled back this time"
   assert.equal(classifyRestart({ diskVersion: '1.0.0', runningVersion: '1.1.0', holdVersion: '1.2.0' }), 'downgrade')
-  // 版本号读不出来（package.json 损坏）：不猜方向，宁可什么也不说
+  // Version cannot be read (corrupt package.json): do not guess the direction; better to say nothing
   assert.equal(classifyRestart({ diskVersion: null, runningVersion: '1.1.0', holdVersion: null }), null)
   assert.equal(classifyRestart({}), null)
   assert.equal(classifyRestart(null), null)
 })
 
 await okAsync('真实装置：外部换旧版 → downgrade；用户点过回滚 → rollback（两种都不再相互冒充）', async () => {
-  // ① 外部降级：装载时磁盘与运行版本一致，之后被引擎之外的东西换成旧版（本引擎「只升不降」，做不出这一步）
+  // (1) External downgrade: at load time disk and running versions match; afterwards something outside the engine swaps in an old version (this engine "only upgrades, never downgrades", so it cannot do this step)
   const external = makeFixture({ version: '1.20.14' })
   try {
     const updater = createSelfUpdater({ packageDir: external.packageDir, dataDir: external.dataDir, runningVersion: '1.20.14' })
@@ -872,7 +872,7 @@ await okAsync('真实装置：外部换旧版 → downgrade；用户点过回滚
     assert.equal(classifyRestart(state), 'downgrade')
   } finally { external.cleanup() }
 
-  // ② 真回滚：用户点过「回滚到上一版」——引擎记下被回滚掉的版本，重启后版本会退回去，这一次才配叫回滚
+  // (2) Real rollback: the user clicked "roll back to previous version" — the engine records the version that was rolled back, and after a restart the version goes back down; only this deserves to be called a rollback
   const real = makeFixture({ version: '1.20.14' })
   try {
     writeFileSync(join(real.dataDir, 'update-state.json'), JSON.stringify({ pendingVersion: '1.20.14', holdVersion: null }))
@@ -890,7 +890,7 @@ await okAsync('真实装置：外部换旧版 → downgrade；用户点过回滚
 })
 
 // =====================================================================================
-// 17. 2026-11-24 全量自查：更新器失败路径（剪枝排序／回滚守卫／临时文件／下载预检）
+// 17. 2026-11-24 full self-check: updater failure paths (pruning order / rollback guards / temp files / download pre-checks)
 // =====================================================================================
 await okAsync('备份剪枝按语义版本排序：0.9.0 比 0.10.0 旧，不能靠字典序赖着不走', async () => {
   const fx = makeFixture({ version: '0.8.0' })
@@ -980,7 +980,7 @@ await okAsync('磁盘版本被外部换掉时回滚必须拒绝，不许拿对�
     const payload = makePayload('1.1.0')
     const { updater } = makeUpdater(fx, { payload, latestVersion: '1.1.0' })
     await updater.run()
-    // 模拟 DSH 重装／手动换包：磁盘版本已不是待回滚的那个版本。
+    // Simulate a DSH reinstall / manual package swap: the disk version is no longer the one to be rolled back.
     writeFileSync(join(fx.packageDir, 'package.json'), JSON.stringify({ name: PACKAGE_NAME, version: '9.9.9' }, null, 2) + '\n')
     const result = updater.rollback()
     assert.deepEqual(result, { restored: false, reason: 'version-changed' })
@@ -1004,7 +1004,7 @@ ok('listPayloadFiles 跳过 .update-tmp 残片，不把临时文件当包内容�
 ok('applyPayload：rename 失败时正在写的临时文件也要清掉', () => {
   const fx = makeFixture()
   try {
-    // 目标位置被占成目录，rename 必然失败——模拟「写完临时文件、替换没成」。
+    // The target path is occupied by a directory, so rename must fail — simulating "temp file written, replacement failed".
     mkdirSync(join(fx.packageDir, 'lib', 'blocked.js'))
     const backupDir = join(fx.dataDir, 'update-backup', 'rename-fail')
     assert.throws(() => applyPayload(

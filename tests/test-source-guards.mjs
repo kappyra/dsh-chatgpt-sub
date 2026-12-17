@@ -1,14 +1,14 @@
-// 源码守卫（Source guards）：把「发版事故」的教训从文档约定变成 CI 拦得住的硬约束。
+// Source guards: turn the lessons of "release accidents" from documented conventions into hard constraints CI can enforce.
 //
-// 背景：2026-09-11 本系列仓库出过一次 v2.0.0 误发 —— 有人手工 bump 了版本号，
-// Release Please 因此失去「上次发布」的基准，把全部历史当成未发布内容，算出错误的
-// 大版本；而当时的发版 PR 是自动合并的，于是直接发了出去。
+// Background: on 2026-09-11 this series of repositories had a mistaken v2.0.0 release — someone bumped the version by hand,
+// so Release Please lost its "last release" baseline, treated all history as unreleased content, and computed a wrong
+// major version; and the release PR at the time was auto-merged, so it went straight out.
 //
-// 2026-10-14 用户拍板：发布链改成全自动（自动审核 / 自动批准 / 自动合并 / 自动发版），
-// 发版 PR 也自动合并。人工闸门撤掉之后，误发的根因必须由 CI 拦住，所以这里两条守卫：
-//   守卫 1（普通 PR）：不得手工修改版本元数据 —— v2.0.0 的根因。
-//   守卫 2（发版 PR）：只允许改那四个版本文件，且 manifest 与 package.json 的新版本一致。
-// 这些检查依赖 CI 提供的 git 上下文（GITHUB_BASE_REF）；本地直接跑会跳过。
+// 2026-10-14 the user decided: make the release chain fully automatic (auto-review / auto-approve / auto-merge / auto-release),
+// with release PRs auto-merged too. Once the human gate is gone, CI must block the root cause of mistaken releases, hence two guards here:
+//   Guard 1 (normal PR): version metadata must not be edited by hand — the root cause of v2.0.0.
+//   Guard 2 (release PR): only those four version files may change, and the new version in the manifest must match package.json.
+// These checks depend on the git context CI provides (GITHUB_BASE_REF); running locally skips them.
 import { readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
@@ -38,7 +38,7 @@ if (!baseRef) {
 
   if (changed) {
     if (headRef.startsWith('release-please--')) {
-      // ---------- 守卫 2：发版 PR 只准改版本文件，且两处版本必须一致 ----------
+      // ---------- Guard 2: a release PR may only change version files, and the two versions must agree ----------
       const ALLOWED = new Set(['package.json', 'package-lock.json', 'CHANGELOG.md', '.release-please-manifest.json'])
       const unexpected = changed.filter((f) => !ALLOWED.has(f))
       check(
@@ -52,8 +52,8 @@ if (!baseRef) {
 
       let pkgVersion = null
       let manifestVersion = null
-      try { pkgVersion = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version } catch (err) { /* 交给下面的断言报失败 */ }
-      try { manifestVersion = JSON.parse(readFileSync(join(root, '.release-please-manifest.json'), 'utf8'))['.'] } catch (err) { /* 同上 */ }
+      try { pkgVersion = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version } catch (err) { /* left to the assertion below to report failure */ }
+      try { manifestVersion = JSON.parse(readFileSync(join(root, '.release-please-manifest.json'), 'utf8'))['.'] } catch (err) { /* same as above */ }
       check(
         '守卫 2b：发版 PR 里 package.json 与 manifest 的新版本一致',
         Boolean(pkgVersion) && pkgVersion === manifestVersion,
@@ -61,24 +61,24 @@ if (!baseRef) {
           '\n      两者不一致会让 Release Please 的发布基准错位，可能重演 v2.0.0 误发。'
       )
     } else {
-      // ---------- 守卫 1：普通 PR 不得手工改版本元数据 ----------
+      // ---------- Guard 1: a normal PR must not edit version metadata by hand ----------
       const GUARDED = ['.release-please-manifest.json', 'CHANGELOG.md']
       const touched = changed.filter((f) => GUARDED.includes(f))
       if (changed.includes('package.json')) {
-        // package.json 只锁 version 字段：description / keywords 等正常改动不该被拦。
+        // package.json locks only the version field: normal edits like description / keywords should not be blocked.
         let versionTouched = null
         try {
           const pkgDiff = git(['diff', 'origin/' + baseRef + '...HEAD', '--', 'package.json'])
           versionTouched = pkgDiff.split('\n').some((l) => /^[+-]\s*"version"\s*:/.test(l))
-        } catch (err) { /* 取不到 diff 就当作动过版本号，宁可拦住 */ }
+        } catch (err) { /* if the diff cannot be fetched, treat it as a version change and rather block */ }
         if (versionTouched !== false) touched.push('package.json（version 字段）')
       }
-      // 逃生舱：Release Please 万一自己把元数据弄坏，必须还有人工抢修的路
-      //（main 开了 enforce_admins，没有这条就永久卡死）。
+      // Escape hatch: if Release Please itself corrupts the metadata, there must still be a manual repair path
+      // (main has enforce_admins enabled; without this, things would be stuck forever).
       let override = false
       try {
         override = git(['log', 'origin/' + baseRef + '..HEAD', '--format=%B']).includes('[release-metadata-override]')
-      } catch (err) { /* 取不到提交信息就当作没有授权，宁可拦住 */ }
+      } catch (err) { /* if the commit message cannot be fetched, treat it as unauthorized and rather block */ }
       check(
         '守卫 1：普通 PR 不得手工修改版本元数据（版本号由 Release Please 独占）',
         touched.length === 0 || override,

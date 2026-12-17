@@ -1,52 +1,59 @@
-// dsh-chatgpt-sub — 出站网络失败的分类
+// dsh-chatgpt-sub — classification of outbound network failures
 //
-// 为什么需要这一层：插件的出站请求统一经过 outbound-proxy.js 选定的代理策略
-// （直连 / 系统代理 / 指定端口）。请求被区域策略拒绝、或者解析/连接失败之后，
-// 调用方拿到的只是一个 fetch 抛出的 Error。以前插件把它一律显示成「连不上网络」，
-// 用户分不出是地区限制、DNS 解析失败、代理端口没起，还是单纯超时，于是无从下手。
+// Why this layer is needed: the plugin's outbound requests all go through the proxy
+// strategy chosen by outbound-proxy.js (direct / system proxy / explicit port). After a
+// request is rejected by a regional policy, or fails to resolve/connect, the caller only
+// receives an Error thrown by fetch. The plugin used to show all of them as "cannot reach
+// the network", so the user could not tell a regional restriction, a DNS resolution
+// failure, a proxy port that is not up, or a plain timeout apart, and had no way forward.
 //
-// 这里只做一件事：把「一次失败」归到一个稳定的 reason 上。
-// 纯函数：不发请求、不读环境变量、不依赖宿主，方便单测。
-// reason → 错误码的映射放在宿主里（src/host.js）：错误码是宿主与用户可见文案之间的契约，
-// 宿主才是它的唯一持有者。
+// This module does exactly one thing: map "one failure" to a stable reason.
+// Pure functions: no requests, no environment variables, no host dependency, easy to unit-test.
+// The reason → error-code mapping lives in the host (src/host.js): the error code is the
+// contract between the host and the user-visible text, and the host is its only owner.
 //
-// reason 取值：
-//   region-blocked  OpenAI 明确拒绝（403 + unsupported_country_region_territory）
-//   timeout        超时或被中止
-//   dns            域名解析失败
-//   refused        连接被拒绝（代理端口没起最常见）
-//   unreachable    网络不可达
-//   proxy-reset    加密握手完成前连接被断开（代理重启、切节点、链路被掐）
-//   tls            证书校验失败（代理拦截 HTTPS 时最常见）
-//   http           拿到了响应，但状态码不对
-//   empty          请求成功，但内容是空的
-//   unknown        认不出来的失败
+// reason values:
+//   region-blocked  OpenAI explicitly refuses (403 + unsupported_country_region_territory)
+//   timeout        timed out or was aborted
+//   dns            domain resolution failed
+//   refused        connection refused (most often the proxy port is not up)
+//   unreachable    network unreachable
+//   proxy-reset    connection dropped before the encrypted handshake completed (proxy restart, node switch, link cut)
+//   tls            certificate verification failed (most often when a proxy intercepts HTTPS)
+//   http           a response arrived, but the status code is wrong
+//   empty          the request succeeded, but the content is empty
+//   unknown        a failure we do not recognize
 
-// OpenAI 用来表达「本地区不可用」的错误码。
+// The error code OpenAI uses to express "unavailable in this region".
 const REGION_BLOCK_CODES = ['unsupported_country_region_territory']
 
-// undici 在 TLS 握手完成之前断开连接时的原话。它和「读响应时被对端重置」不同：
-// 前者几乎都是代理侧的问题（代理刚重启、刚切节点、或链路被中间设备掐断），
-// 后者是对端或链路上的普通重置。两者给用户的处置完全不同，必须分开。
+// What undici says when it drops the connection before the TLS handshake completes. This
+// differs from "reset by the peer while reading the response": the former is almost always
+// a proxy-side problem (the proxy just restarted, just switched nodes, or the link was cut
+// by an intermediate device), while the latter is an ordinary reset from the peer or the
+// path. The two require completely different handling from the user, so they must be split.
 const PROXY_RESET_MARKERS = [
   'before secure tls connection was established',
   'other side closed',
 ]
 
-// EPROTO 是 OpenSSL 的协议层错误码：既可能是 TLS 握手对不上（代理把 HTTPS
-// 端口当 HTTP 说话、协议版本被中间设备改掉），也可能是别的协议在报错。
-// 只在消息里带 SSL/TLS 标记时才归 tls，不无脑扩表——判错了类，用户就会
-// 拿着证书方向的建议去修一个其实不相干的问题。
+// EPROTO is OpenSSL's protocol-layer error code: it may be a TLS handshake mismatch (a
+// proxy speaking HTTP on the HTTPS port, a protocol version rewritten by an intermediate
+// device), or another protocol reporting an error. Classify it as tls only when the
+// message carries SSL/TLS markers; do not widen the table blindly — a wrong class sends
+// the user to fix an unrelated problem with certificate-oriented advice.
 const TLS_MESSAGE_MARKERS = ['ssl', 'tls', 'record layer', 'packet length', 'wrong version']
 
-// 超时不只来自 AbortSignal：宿主没给信号时，undici 自己有连接/响应头/响应体
-// 三档超时码，系统层还有 ETIMEDOUT。只认 TimeoutError/AbortError 名字会把
-// 这类超时漏成 unknown，用户就分不出「慢」和「断」。
+// Timeouts do not only come from AbortSignal: when the host gives no signal, undici has
+// its own three timeout codes (connect / response headers / response body), and the
+// system layer has ETIMEDOUT. Matching only the TimeoutError/AbortError names would let
+// these timeouts fall through as unknown, and the user could not tell "slow" from "broken".
 const TIMEOUT_CODES = ['ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT']
 
-// 证书校验失败：Node 与 undici 抛出的证书类错误码。这个插件的用户大量走
-// 本地代理，代理拦截 HTTPS 时用的自签 CA 不被信任是真实高频现场；归成
-// unknown 只会让用户看到一句「认不出来的失败」，无从下手。
+// Certificate verification failures: certificate-related error codes thrown by Node and
+// undici. Many users of this plugin go through a local proxy, and an untrusted self-signed
+// CA used by the proxy to intercept HTTPS is a real, frequent situation; classifying it as
+// unknown would only show the user "an unrecognized failure" with no way forward.
 const TLS_CODES = [
   'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
   'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
@@ -64,9 +71,11 @@ function errorCode(error) {
   return typeof raw === 'string' ? raw.toUpperCase() : ''
 }
 
-// undici 的 fetch 失败时抛的是 TypeError('fetch failed')，真正的错误码不在顶层，
-// 而在 error.cause 上（底层 socket 错误还可能再套一层）。沿 cause 链逐层收集信号，
-// 任一层命中即可归类；宿主若直接抛系统错误（顶层带 code），第一层就是它本身。
+// When undici's fetch fails it throws TypeError('fetch failed'); the real error code is
+// not at the top level but on error.cause (the underlying socket error may add another
+// layer). Collect signals layer by layer along the cause chain; a hit on any layer
+// classifies it. If the host throws a system error directly (code at the top level), the
+// first layer is that error itself.
 function errorChain(error) {
   const chain = []
   let current = error
@@ -77,7 +86,7 @@ function errorChain(error) {
   return chain
 }
 
-// 把 fetch 抛出的异常归类。网络错误码来自 Node（ENOTFOUND 等），超时来自 AbortSignal.timeout。
+// Classify an exception thrown by fetch. Network error codes come from Node (ENOTFOUND etc.), timeouts from AbortSignal.timeout.
 export function classifyNetworkError(error) {
   if (!error) return { reason: 'unknown' }
   const chain = errorChain(error)
@@ -90,37 +99,39 @@ export function classifyNetworkError(error) {
   })
   if (codes.some(function (code) { return TIMEOUT_CODES.includes(code) })) return { reason: 'timeout' }
   if (codes.some(function (code) { return TLS_CODES.includes(code) })) return { reason: 'tls' }
-  // Node 的 TLS 层错误码家族（ERR_SSL_WRONG_VERSION_NUMBER、
-  // ERR_SSL_PACKET_LENGTH_TOO_LONG 等）：逐个枚举永远追不全，按前缀认。
+  // Node's TLS-layer error-code family (ERR_SSL_WRONG_VERSION_NUMBER,
+  // ERR_SSL_PACKET_LENGTH_TOO_LONG, etc.): enumerating them one by one never catches up, match by prefix.
   if (codes.some(function (code) { return code.startsWith('ERR_SSL_') })) return { reason: 'tls' }
   if (codes.some(function (code) { return code === 'EPROTO' }) &&
     messages.some(function (message) {
       return TLS_MESSAGE_MARKERS.some(function (marker) { return message.includes(marker) })
     })) return { reason: 'tls' }
-  // EAI_NONAME 是 musl（Alpine）解析器的「解析失败」码，与 glibc 的
-  // ENOTFOUND/EAI_NODATA 同义；漏了它，Alpine 容器里的 DNS 失败会掉进 unknown。
+  // EAI_NONAME is musl's (Alpine) "resolution failed" code, synonymous with glibc's
+  // ENOTFOUND/EAI_NODATA; without it, DNS failures inside Alpine containers fall into unknown.
   if (codes.some(function (code) { return code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === 'EAI_NODATA' || code === 'EAI_NONAME' })) return { reason: 'dns' }
   if (messages.some(function (message) { return message.includes('getaddrinfo') })) return { reason: 'dns' }
   if (codes.some(function (code) { return code === 'ECONNREFUSED' })) return { reason: 'refused' }
   if (codes.some(function (code) { return code === 'ENETUNREACH' || code === 'EHOSTUNREACH' || code === 'ENETDOWN' })) return { reason: 'unreachable' }
-  // ECONNABORTED（请求被中止时连接已断）与 UND_ERR_CLOSED（undici 的连接
-  // 已关闭）与 ECONNRESET 同属「连接被断开」一类，处置相同，并入同一分支。
+  // ECONNABORTED (the connection was already gone when the request was aborted) and
+  // UND_ERR_CLOSED (undici's connection was closed) belong to the same "connection
+  // dropped" class as ECONNRESET, get the same handling, and are merged into one branch.
   if (codes.some(function (code) { return code === 'ECONNRESET' || code === 'EPIPE' || code === 'UND_ERR_SOCKET' || code === 'ECONNABORTED' || code === 'UND_ERR_CLOSED' })) {
-    // 握手前断开：先看是不是代理侧的问题，再退回普通重置。
+    // Dropped before the handshake: first check whether it is a proxy-side problem, then fall back to an ordinary reset.
     if (messages.some(function (message) {
       return PROXY_RESET_MARKERS.some(function (marker) { return message.includes(marker) })
     })) return { reason: 'proxy-reset' }
     return { reason: 'unreachable' }
   }
-  // undici 的 socket 层错误码（UND_ERR_SOCKET 等）有时不带上面这些系统码，
-  // 只在消息里说明「对端把连接关了」。这类几乎都是代理或链路半路掐断。
+  // undici's socket-layer error codes (UND_ERR_SOCKET etc.) sometimes carry none of the
+  // system codes above and only say in the message that "the other side closed the
+  // connection". These are almost always a proxy or a link cutting in halfway.
   if (messages.some(function (message) {
     return PROXY_RESET_MARKERS.some(function (marker) { return message.includes(marker) })
   })) return { reason: 'proxy-reset' }
   return { reason: 'unknown' }
 }
 
-// 把「拿到了响应但状态码不对」归类。body 可能已经是解析过的 JSON，也可能是原始文本。
+// Classify "a response arrived but the status code is wrong". body may already be parsed JSON, or raw text.
 export function classifyHttpFailure(status, body) {
   const httpStatus = typeof status === 'number' ? status : null
   let marker = ''

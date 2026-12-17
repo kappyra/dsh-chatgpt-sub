@@ -1,10 +1,11 @@
-// 版本归属探测 + 「自更新不得与包管理器抢同一个包」的单测
-// 用法：node tests/test-install-owner.mjs
+// Unit tests for version-ownership detection + "self-update must not fight the package manager over the same package"
+// Usage: node tests/test-install-owner.mjs
 //
-// 复现的故障（2026-12-02）：profile/package.json 把本插件钉在 git+…#<commit>（0.11.1），
-// 包管理器每次 install 都还原成 0.11.1，自更新又覆盖成 0.11.4 —— 同一份包被反复改写，
-// 替换窗口里 DSH 重新 import 就失败（`dsh-chatgpt-sub: import failed`），web boot 整体失败。
-// 因此这里的断言分两层：spec 解析正确；归属不在自己手上时，runOnce 绝不下载/写盘。
+// Reproduced failure (2026-12-02): profile/package.json pinned this plugin at git+…#<commit> (0.11.1),
+// the package manager restored 0.11.1 on every install while self-update overwrote it with 0.11.4 — the same package
+// rewritten over and over, and a DSH re-import inside the replacement window failed (`dsh-chatgpt-sub: import failed`),
+// failing web boot entirely.
+// So the assertions here are two-layered: the spec parses correctly; and when ownership is not ours, runOnce never downloads or writes to disk.
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -59,7 +60,7 @@ function countingFetch(release) {
 }
 
 async function run() {
-  // ---- spec 解析 ----
+  // ---- spec parsing ----
   await ok('git+ 钉提交 → 归包管理器，自更新让位', () => {
     const { profile, packageDir } = makeProfile('git+https://github.com/songoao25/dsh-chatgpt-subscription.git#14b0f024fcecd1b81b9b920e493fde7739f37f25')
     try {
@@ -112,7 +113,7 @@ async function run() {
     }
     const { profile, packageDir } = makeProfile('latest')
     try {
-      // latest 本来就指向 npm 最新版，与自更新目标一致，不冲突。
+      // latest already points at the newest npm version, which matches the self-update target, so there is no conflict.
       assert.equal(describeInstallOwner(packageDir, 'dsh-chatgpt-sub').owner, 'self')
     } finally { cleanup(profile) }
   })
@@ -161,7 +162,7 @@ async function run() {
     } finally { cleanup(profile) }
   })
 
-  // ---- 行为：归属不在自己手上时绝不落地 ----
+  // ---- Behavior: never land anything when ownership is not ours ----
   await ok('归包管理器时 runOnce 不下载、不写盘，返回 skipped 原因', async () => {
     const { profile, packageDir } = makeProfile('git+https://github.com/songoao25/dsh-chatgpt-subscription.git#14b0f02')
     const dataDir = mkdtempSync(join(tmpdir(), 'dsh-owner-data-'))
@@ -174,12 +175,12 @@ async function run() {
       updater.loadState()
       const result = await updater.run()
       assert.equal(result.skipped, 'managed-by-package-manager')
-      // 只发了一次「有没有新版」的查询，绝无 tarball 下载
+      // Only one "is there a new version" query was sent, and no tarball download at all
       assert.equal(fetchImpl.calls.length, 1, JSON.stringify(fetchImpl.calls))
       assert.match(fetchImpl.calls[0], /\/dsh-chatgpt-sub\/latest$/)
-      // 包文件一个字节都没动，也没有备份目录
+      // Not a single byte of the package files changed, and there is no backup directory
       assert.equal(updater.getState().diskVersion, '0.11.4')
-      // 只有本来就存在的 package.json，没有新增/改写任何分发内容
+      // Only the package.json that already existed; no distribution content was added or rewritten
       assert.deepEqual(updater._internal.listPayloadFiles(packageDir).sort(), ['package.json'])
       assert.deepEqual(Object.keys(updater.getState().installOwner).sort(), ['owner', 'reason', 'selfUpdateAllowed', 'spec'])
       assert.equal(updater.getState().installOwner.reason, 'pinned-source')
@@ -222,8 +223,8 @@ async function run() {
       updater.loadState()
       const result = await updater.run()
       assert.notEqual(result.skipped, 'managed-by-package-manager')
-      // 两条请求：latest 查询 + 下载 tarball（桩应答不是合法压缩包，因此这次安装必然失败，
-      // 但「有没有动手」正是本用例要证明的东西）
+      // Two requests: the latest query + the tarball download (the stub response is not a valid archive, so this install must fail,
+      // but "did it actually try" is exactly what this case proves)
       assert.equal(fetchImpl.calls.length, 2, JSON.stringify(fetchImpl.calls))
     } finally { cleanup(profile, dataDir) }
   })

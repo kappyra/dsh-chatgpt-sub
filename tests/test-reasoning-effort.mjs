@@ -1,5 +1,5 @@
-// 推理档位（reasoning effort）：能力表、路由映射与默认档位选择的单元级回归。
-// 这些函数决定 DSH 模型菜单里出现哪些档位，以及默认档位能不能安全地写进路由。
+// Reasoning effort: unit-level regression for the capability table, route mapping, and default level selection.
+// These functions decide which levels appear in the DSH model menu and whether the default level can be safely written into the route.
 import assert from 'node:assert/strict'
 import {
   EFFORT_LEVELS, applicableDefaultEffort, effortLevelsForModel, offeredEffortLevels, reasoningEffortsForModel,
@@ -8,7 +8,7 @@ import {
 
 assert.deepEqual(EFFORT_LEVELS, ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], 'the documented effort vocabulary')
 
-// 官方模型页明确写出的家族（2026-11）。
+// Families explicitly documented on the official model page (2026-11).
 assert.deepEqual(effortLevelsForModel('gpt-6.1-sol'), ['low', 'medium', 'high', 'xhigh', 'max'])
 assert.deepEqual(effortLevelsForModel('gpt-6.1-terra'), ['none', 'low', 'medium', 'high', 'xhigh', 'max'])
 assert.deepEqual(effortLevelsForModel('gpt-6-astra'), ['low', 'medium', 'high', 'xhigh', 'max'])
@@ -22,13 +22,13 @@ assert.deepEqual(effortLevelsForModel('gpt-5.3-codex'), ['low', 'medium', 'high'
 assert.deepEqual(effortLevelsForModel('gpt-5-codex'), ['minimal', 'low', 'medium', 'high'])
 assert.deepEqual(effortLevelsForModel('o3'), ['low', 'medium', 'high'])
 
-// 非推理模型不给档位；陌生推理模型退回三档通用值。
+// Non-reasoning models get no levels; an unfamiliar reasoning model falls back to the three generic levels.
 assert.equal(effortLevelsForModel('gpt-4o'), null)
 assert.equal(effortLevelsForModel('gpt-3.5-turbo'), null)
 assert.equal(effortLevelsForModel('text-embedding-3-large'), null)
 assert.deepEqual(effortLevelsForModel('gpt-9-nova'), ['low', 'medium', 'high'])
 
-// 路由配置里的映射：off 允许省略 reasoning，其余档位名原样作为线上取值。
+// Mapping in the route configuration: off may omit reasoning; other level names are used as wire values as-is.
 assert.deepEqual(reasoningEffortsForModel('gpt-6.1-sol'), {
   off: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max',
 })
@@ -44,7 +44,7 @@ assert.equal(applicableDefaultEffort('auto', catalog), null, 'auto writes no rou
 assert.equal(applicableDefaultEffort('high', []), null, 'no models means nothing to apply')
 assert.equal(applicableDefaultEffort('off', catalog), null, 'off is a chat-level choice, not a route default')
 
-// 设置页手工编辑过的档位：合法才沿用，非法一律退回能力表。
+// Levels manually edited on the settings page: keep them only when valid; otherwise fall back to the capability table.
 assert.deepEqual(validEffortMap({ off: null, low: 'low', high: 'high' }), { off: null, low: 'low', high: 'high' })
 assert.equal(validEffortMap({ off: null }), null, 'off alone offers no thinking level')
 assert.equal(validEffortMap({ off: null, low: '' }), null, 'empty wire value is invalid')

@@ -1,26 +1,26 @@
-// dsh-chatgpt-sub — client half：插件详情页的订阅配置
-// 文案全部收在内置多语言字典里，注册进 DSH 的 locale 服务后跟随界面语言。
-// 铁律：取文案绝不能让渲染抛错——配置页整块消失过一次，根因就是未在 inject 里声明 locale 就访问
-// ctx.locale（cordis 对未声明的服务属性直接抛 cannot get property "locale" without inject）。
+// dsh-chatgpt-sub — client half: subscription settings on the plugin detail page
+// All copy lives in the bundled language dictionaries; once registered with DSH's locale service it follows the UI language.
+// Iron rule: fetching copy must never make rendering throw. The settings page vanished once because it accessed
+// ctx.locale without declaring locale in inject (cordis throws cannot get property "locale" without inject).
 const LOCALE_NAMESPACE = 'dsh-chatgpt-sub';
 const LOCALES = /*__LOCALES__*/{};
 /*__LANGUAGE_RUNTIME__*/
 module.exports = {
-  // slots：配置页槽位；locale：页面文案跟随宿主（不声明就用不了 ctx.locale）
+  // slots: settings-page slot; locale: page copy follows the host (ctx.locale is unusable without declaring it)
   inject: ['slots', 'locale'],
   async apply(ctx) {
-    // slots 服务等待就绪（最多 18s）
+    // wait for the slots service (at most 18s)
     let slots = ctx.slots || ctx.get('slots');
     for (let i = 0; slots === undefined && i < 60; i++) {
       await new Promise(function (resolve) { window.setTimeout(resolve, 300); });
       slots = ctx.slots || ctx.get('slots');
     }
     if (slots === undefined) {
-      console.warn('[dsh-chatgpt-sub] slots 服务未就绪，插件配置页未注册');
+      console.warn('[dsh-chatgpt-sub] slots service is not ready; the plugin settings page was not registered');
       return;
     }
 
-    // RPC 封装（webServer HTTP）
+    // RPC wrapper (webServer HTTP)
     const PREFIX = '/_dsh/dsh-chatgpt-sub';
     // DSH 0.1.7 desktop host enforces POST for state-changing RPCs, even
     // when the call has no JSON arguments. Keep read-only status polling GET.
@@ -46,10 +46,10 @@ module.exports = {
       }).finally(function () { window.clearTimeout(timeout); });
     }
 
-    // React 由 bundle 的 require('react') 提供（seed 模块，与官方 client 包同机制）
+    // React is provided by the bundle's require('react') (seed module, same mechanism as official client packages)
     var React = require('react');
-    // 宿主原生组件库（与 dsh-bottom-info-bar 同一来源）。取不到时全部退回插件内的等价实现，
-    // 任何成员都不允许以 undefined 的身份进入 React.createElement（那会 React #130 白屏）。
+    // Host native component library (same source as dsh-bottom-info-bar). When unavailable, every member falls back to an equivalent local implementation,
+    // and no member may reach React.createElement as undefined (that is the React #130 white screen).
     var PRIMITIVES = null;
     try {
       PRIMITIVES = require('@deepseek-ai/dsh-client-ui-primitives') || null;
@@ -60,30 +60,30 @@ module.exports = {
       return typeof member === 'function' || (member && typeof member === 'object') ? member : null;
     }
     var NativeButton = native('Button');
-    // 自动/手动是「二选一」，宿主对应用 SegmentedControl（tablist + 滑动指示块 + 方向键走位）。
+    // Auto/manual is a two-way choice, so the host uses SegmentedControl (tablist + sliding indicator + arrow-key navigation).
     var NativeSegmentedControl = native('SegmentedControl');
-    // 下拉选择：浏览器原生 <select> 是操作系统自带的古老控件（灰色直角框 + 系统菜单），
-    // 与 DSH 观感脱节，所以优先用宿主原生 Menu（锚点 = 原生 Button，列表 = 原生菜单卡片），
-    // 取不到 Menu 才退回 <select>。同样取自兄弟插件（dsh-bottom-info-bar）时区选择的先例。
+    // Dropdown: the browser's native <select> is an ancient OS control (grey square frame + system menu)
+    // that does not match DSH's look, so prefer the host's native Menu (anchor = native Button, list = native menu card)
+    // and fall back to <select> only when Menu is unavailable. Same precedent as the sibling plugin's (dsh-bottom-info-bar) timezone picker.
     var NativeMenu = native('Menu');
-    // 破坏性操作确认走宿主原生 RiskConfirmation（勾选后才可点确认的弹窗），
-    // 取不到退回 window.confirm——两条路径都保证「未确认不执行」。
+    // Destructive actions confirm through the host's native RiskConfirmation (a dialog whose confirm button unlocks after a checkbox),
+    // falling back to window.confirm; both paths guarantee "no action without confirmation".
     var NativeRiskConfirmation = native('RiskConfirmation');
-    // 结果提示（绑定失败、解绑失败）走宿主原生 Toast，取不到退回 alert。
+    // Result notices (bind failed, unbind failed) use the host's native Toast, falling back to alert.
     var NativeToast = native('Toast');
-    // 折叠/下拉箭头取自 primitives；导出名跟着宿主版本变过（Regular/Medium 档位 vs 旧的 14），
-    // 都取不到时退回 CSS 画的箭头。绝不把 undefined 交给 React.createElement。
+    // The collapse/dropdown arrow comes from primitives; export names changed across host versions (Regular/Medium sizes vs the old 14),
+    // and a CSS-drawn arrow is the last fallback. Never hand undefined to React.createElement.
     var NativeChevron = PRIMITIVES
       ? (PRIMITIVES.IconChevronDownOutlineRegular || PRIMITIVES.IconChevronDownOutlineMedium || null)
       : null;
-    // h 必须支持多 children（React.createElement 接受可变参数；组件多处传多个子元素）
+    // h must support multiple children (React.createElement takes variadic arguments; components pass several children in places)
     function h(tag, props) {
       var args = [tag, props];
       for (var i = 2; i < arguments.length; i++) args.push(arguments[i]);
       return React.createElement.apply(React, args);
     }
-    // 同 h，但 children 以数组给出——逐项展开成可变参数，
-    // 避免把数组当唯一子节点（那会要求每个元素带 key，且会多套一层隐式 key 警告）。
+    // Like h, but children are given as an array: spread them into variadic arguments
+    // instead of passing the array as the only child (that would require a key on every element and add an implicit-key warning).
     function hList(tag, props, children) {
       var args = [tag, props];
       for (var i = 0; i < children.length; i++) {
@@ -92,8 +92,8 @@ module.exports = {
       return React.createElement.apply(React, args);
     }
 
-    // 文案取值：字典注册进 DSH 的 locale 服务（zh / en 各一份，与 locale/*.json 的 meta 同源），
-    // 注册不上就按浏览器语言兜底。整段都包在 try/catch 里——文案取不到是小事，页面渲染挂掉是大事。
+    // Copy lookup: dictionaries are registered with DSH's locale service (one zh / one en, same source as locale/*.json meta),
+    // with the browser language as fallback when registration fails. The whole block is wrapped in try/catch: missing copy is minor, a broken render is not.
     var localeService = null;
     try { localeService = ctx.locale; } catch (err) { localeService = null; }
     if (!localeService && typeof ctx.get === 'function') {
@@ -103,12 +103,12 @@ module.exports = {
       try {
         var disposeDictionaries = localeService.register(LOCALE_NAMESPACE, LOCALES);
         if (typeof ctx.effect === 'function') ctx.effect(function () { return disposeDictionaries; }, 'dsh-chatgpt-sub: dictionaries');
-      } catch (err) { /* 注册失败：退回浏览器语言 */ }
+      } catch (err) { /* registration failed: fall back to the browser language */ }
     }
     var languageRuntime = createLanguageRuntime(LOCALE_NAMESPACE, LOCALES, localeService);
     var t = languageRuntime.t;
     if (typeof ctx.effect === 'function') ctx.effect(function () { return function () { languageRuntime.dispose(); }; }, 'dsh-chatgpt-sub: language preference');
-    // 宿主错误：带 code 的按字典中英各一条，没有 code 的用宿主原文兜底。
+    // Host errors: a code is looked up in the dictionary (zh/en), otherwise the host's own text is shown.
     function errorText(error) {
       if (!error) return '';
       if (error.code) {
@@ -119,18 +119,18 @@ module.exports = {
       return error.message || '';
     }
 
-    // ---------- 样式 ----------
-    // 2026-11-13 设计体系迁移：排版基线从「宿主插件详情页的扁平行列表」换成
-    // DSH 0.2.2 settings-form 的卡片语法（与 dsh-bottom-info-bar 同步）：
-    //   rowCard  { fill/stroke + radius-xl + 12px 14px 内衬 }  → .cgpt-card（每个区块一张卡）
-    //   rows     { 列向 gap:8px，无分隔线 }                     → .cgpt-page 的卡间节奏
-    //   卡内行   { 8px 圆角 + hover interactive-bg-hover + 120ms ease } → .cgpt-row
-    //   折叠     { 右「展开/收起」+ 箭头，grid 0fr→1fr }        → .cgpt-cardDisclosure/.cgpt-collapse
-    //   状态徽章 { 软底胶囊 16px/7px/999/currentColor 14%/600 } → .cgpt-pill
-    //   字段     { 32px / r12 / bg-layer-1 }                    → .cgpt-language（下拉兜底）
-    // 【横向对齐铁律】卡内行的 10px 横向内衬只用于 hover 填充外扩，文字一律用负 margin
-    // 压回卡面 14px 内衬线——标题与行文字落在同一缩进线上，不再出现碎节奏。
-    // 全部走 --dsw-alias-* 令牌，深色/浅色主题自动跟随。
+    // ---------- Styles ----------
+    // 2026-11-13 design-system migration: the typographic baseline moved from the host plugin page's flat row list to
+    // the card grammar of DSH 0.2.2 settings-form (in sync with dsh-bottom-info-bar):
+    //   rowCard  { fill/stroke + radius-xl + 12px 14px inset }  -> .cgpt-card (one card per section)
+    //   rows     { column gap: 8px, no separators }             -> card rhythm in .cgpt-page
+    //   card row { 8px radius + hover interactive-bg-hover + 120ms ease } -> .cgpt-row
+    //   collapse { right-side Expand/Collapse + arrow, grid 0fr->1fr } -> .cgpt-cardDisclosure/.cgpt-collapse
+    //   status badge { soft pill 16px/7px/999/currentColor 14%/600 } -> .cgpt-pill
+    //   field    { 32px / r12 / bg-layer-1 }                    -> .cgpt-language (select fallback)
+    // [Horizontal alignment rule] a card row's 10px inline inset only lets the hover fill extend; text always uses a negative margin
+    // to return to the card's 14px inset line, so titles and row text share one indentation and the rhythm stops looking broken.
+    // Everything uses --dsw-alias-* tokens, so dark/light themes follow automatically.
     function installStyles() {
       var id = 'dsh-chatgpt-sub-page';
       if (document.querySelector('style[data-plugin-css="' + id + '"]') !== null) return;
@@ -139,15 +139,15 @@ module.exports = {
       style.dataset.pluginCss = id;
       style.textContent = `
         /* ============================================================================
-           2026-11-13 设计体系迁移（DSH 0.2.2 settings-form 卡片语法，与 dsh-bottom-info-bar 同步）：
-           原生设置表单已卡片化 —— rowCard { .5px settings-card-stroke / settings-card-fill /
-           radius-xl(20px) / 12px 14px 内衬 }，卡与卡之间 gap 8px；卡内行与行、节与节之间
-           **没有任何分隔线**，分层只靠留白（节间距 24px）。本页整体迁移到该语法，
-           废除全部 .5px 发丝线。度量抽成 --cgpt-* 变量，规则只引用变量。
-           【行语法】行是可交互面：8px 圆角 + hover 浅填充（--dsw-alias-interactive-bg-hover，
-           过渡 120ms ease）；行自带 10px 横向内衬并用负 margin 抵掉 —— 文字仍压在卡面
-           14px 内衬线上，hover 填充层比文字宽出内衬量（文字贴线、填充外扩）。
-           【宽度铁律】宿主 .X_2TxG_page > * 已把内容钉在 min(100%, 960px)，本页不得再写 px 级 max-width。 */
+           2026-11-13 design-system migration (DSH 0.2.2 settings-form card grammar, in sync with dsh-bottom-info-bar):
+           the native settings form is card-based: rowCard { .5px settings-card-stroke / settings-card-fill /
+           radius-xl(20px) / 12px 14px inset }, 8px gap between cards; inside a card, rows and sections are separated
+           **by whitespace only, with no separator lines at all** (24px between sections). This page moved to that grammar
+           and dropped every .5px hairline. Metrics are extracted into --cgpt-* variables and rules only reference them.
+           [Row grammar] a row is an interactive surface: 8px radius + light hover fill (--dsw-alias-interactive-bg-hover,
+           120ms ease transition); the row has a 10px inline inset cancelled by a negative margin, so text still sits on
+           the card's 14px inset line and the hover fill is wider than the text (text on the line, fill extending outward).
+           [Width rule] the host's .X_2TxG_page > * already pins content to min(100%, 960px); this page must not add a px max-width. */
         .cgpt-page {
           --cgpt-card-fill: var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-layer-2, rgba(128,128,128,0.05)));
           --cgpt-card-stroke: var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l4, rgba(128,128,128,0.22)));
@@ -167,60 +167,60 @@ module.exports = {
           width: 100%; max-width: 100%; min-width: 0; color: var(--dsw-alias-label-primary);
         }
         .cgpt-page, .cgpt-page * { box-sizing: border-box; }
-        /* 设置卡：表面/描边/圆角/内衬全部取宿主 rowCard 同款 token。卡内不画任何线。 */
+        /* Settings card: surface/stroke/radius/inset all use the host rowCard tokens. No lines are drawn inside a card. */
         .cgpt-card { display: flex; flex-direction: column; gap: var(--cgpt-inner-gap); width: 100%; max-width: 100%; min-width: 0; border: 0.5px solid var(--cgpt-card-stroke); background: var(--cgpt-card-fill); border-radius: var(--cgpt-card-radius); padding: var(--cgpt-card-pad-block) var(--cgpt-card-pad-inline); }
-        /* 一级卡头（静态）：标题 + 一句话说明（说明可以是动态摘要，如已连接账号）。 */
+        /* Level-1 card head (static): title + one-line description (the description may be a dynamic summary, e.g. the connected account). */
         .cgpt-cardHead { display: flex; flex-direction: column; gap: 0; width: 100%; min-width: 0; }
         .cgpt-cardTitle { margin: 0; font-size: var(--cgpt-title-size); font-weight: var(--cgpt-title-weight); line-height: var(--cgpt-title-line); color: var(--dsw-alias-label-primary); }
         .cgpt-cardDesc { margin: 0; padding-top: 2px; font-size: var(--cgpt-desc-size); line-height: var(--cgpt-desc-line); color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
-        /* 折叠卡头：左「标题 + 说明」文字块、右「展开/收起」+ 箭头；整块是一个可点击面。
-           横向内衬只用于 hover 外扩 —— 文字用负 margin 压回卡面 14px 内衬线（与行同一条铁律）。 */
+        /* Collapsible card head: a "title + description" text block on the left, Expand/Collapse + arrow on the right; the whole block is clickable.
+           The inline inset only lets hover extend; text uses a negative margin to return to the card's 14px inset line (same rule as rows). */
         .cgpt-cardDisclosure { appearance: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--cgpt-row-gap); width: 100%; min-width: 0; margin: 0; margin-inline: calc(-1 * var(--cgpt-row-pad-inline)); padding: var(--cgpt-row-pad-block) var(--cgpt-row-pad-inline); border: 0; border-radius: var(--cgpt-control-radius); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background-color 120ms ease; }
         .cgpt-cardDisclosure:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.06)); }
         .cgpt-cardDisclosure:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: -2px; }
         .cgpt-cardDisclosureText { display: flex; flex-direction: column; gap: 0; min-width: 0; }
         .cgpt-cardAction { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--dsw-alias-label-secondary); font-size: 13px; font-weight: 500; line-height: 20px; white-space: nowrap; }
         .cgpt-cardDisclosure:hover .cgpt-cardAction { color: var(--dsw-alias-label-primary); }
-        /* 折叠体：grid-template-rows 0fr→1fr 参与过渡（高度本身在动），保持挂载不卸载；
-           收合态三件套：0fr（无高度）+ opacity（淡出）+ visibility（不可见且不可聚焦）。 */
+        /* Collapse body: grid-template-rows 0fr->1fr participates in the transition (the height itself animates) and the content stays mounted;
+           the collapsed state combines 0fr (no height) + opacity (fade out) + visibility (invisible and unfocusable). */
         .cgpt-collapse { display: grid; grid-template-rows: 0fr; width: 100%; min-width: 0; overflow: hidden; opacity: 0; visibility: hidden; contain: layout paint; transition: grid-template-rows 150ms cubic-bezier(0.4, 0, 0.2, 1), opacity 120ms ease, visibility 0s linear 150ms; }
         .cgpt-collapse--expanded { grid-template-rows: 1fr; opacity: 1; visibility: visible; transition: grid-template-rows 150ms cubic-bezier(0.4, 0, 0.2, 1), opacity 120ms ease 30ms, visibility 0s linear 0s; }
         .cgpt-collapseInner { min-width: 0; min-height: 0; overflow: visible; }
-        /* 卡内正文：节与节之间只靠留白（24px），节内行组没有任何分隔线。 */
+        /* Card body: sections are separated by whitespace only (24px); row groups inside a section have no separators. */
         .cgpt-body { display: flex; flex-direction: column; gap: var(--cgpt-section-gap); width: 100%; min-width: 0; }
         .cgpt-rows { display: flex; flex-direction: column; gap: 0; width: 100%; min-width: 0; }
-        /* 行 = 设置卡内的标准行：左「标题 + 说明」两行堆叠（文字块 flex:1）、右控件垂直居中
-           右对齐；行间只有行自带的 8px 纵向留白（相邻两行 = 16px 呼吸）。 */
+        /* A row is the standard row inside a settings card: title + description stacked on the left (text block flex:1), the control vertically centred
+           and right-aligned; rows are separated only by their own 8px vertical padding (two adjacent rows = 16px of breathing room). */
         .cgpt-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cgpt-row-gap); width: 100%; min-width: 0; margin: 0; margin-inline: calc(-1 * var(--cgpt-row-pad-inline)); padding: var(--cgpt-row-pad-block) var(--cgpt-row-pad-inline); border: 0; border-radius: var(--cgpt-control-radius); transition: background-color 120ms ease; }
         .cgpt-row:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.06)); }
         .cgpt-rowText { display: flex; flex-direction: column; flex: 1; gap: 2px; min-width: 0; }
         .cgpt-rowTitle { display: flex; align-items: center; gap: 6px; font-size: var(--cgpt-row-label-size); font-weight: var(--cgpt-row-label-weight); line-height: var(--cgpt-row-label-line); color: var(--dsw-alias-label-primary); }
         .cgpt-rowDesc { margin: 0; font-size: var(--cgpt-row-hint-size); line-height: var(--cgpt-row-hint-line); color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
         .cgpt-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
-        /* 状态徽章（已连接 / 需要注意 / 待重启 / 更新失败）：软底胶囊 —— 底色由文字色派生
-           （color-mix currentColor 14%），换色只改 color 一处；16px 高与行文字基线对齐。
-           禁止实色底与描边色块。 */
+        /* Status badge (connected / needs attention / restart pending / update failed): a soft pill whose fill is derived from the text colour
+           (color-mix currentColor 14%), so changing the colour means changing one property; 16px tall, aligned with the row text baseline.
+           Solid fills and outlined blocks are forbidden. */
         .cgpt-pill { display: inline-flex; align-items: center; flex: none; height: 16px; padding: 0 7px; border: 0; border-radius: 999px; background: color-mix(in srgb, currentColor 14%, transparent); color: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; }
         .cgpt-pill--success { color: var(--dsw-alias-state-success-primary, #087f5b); }
         .cgpt-pill--danger { color: var(--dsw-alias-state-error-primary, #d92d20); }
-        /* 按钮兜底几何 = 宿主 primitives Button.module.css 的 .sm + .outline（原生路径不生效）。
-           走原生时只额外加 .cgpt-btn--danger（宿主没有 danger 变体），绝不叠兜底几何。 */
+        /* Fallback button geometry = the host primitives' Button.module.css .sm + .outline (not applied on the native path).
+           On the native path only .cgpt-btn--danger is added (the host has no danger variant); never stack the fallback geometry. */
         .cgpt-btn { appearance: none; font: inherit; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; border: 0.5px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-label-primary); background: transparent; border-radius: var(--dsw-radius-sm, 8px); padding: 0 10px; font-size: 12px; font-weight: 400; line-height: 18px; transition: background-color 120ms ease, border-color 120ms ease; }
         .cgpt-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.08)); }
         .cgpt-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-        /* 危险按钮配色照原生 .X_2TxG_danger：错误色文字 + 30% 错误色描边 + 8% 错误色 hover 底。 */
+        /* Danger button colours follow the native .X_2TxG_danger: error-colour text + 30% error stroke + 8% error hover fill. */
         .cgpt-btn--danger { color: var(--dsw-alias-state-error-primary, #d92d20); border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary, #d92d20) 30%, transparent); }
         .cgpt-btn--danger:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-state-error-primary, #d92d20) 8%, transparent); }
-        /* 语言选择器：宿主原生 Menu 弹层（锚点 = 原生 outline 按钮）。下面这几条只做布局，
-           外观（边框/圆角/hover/焦点/禁用）全部由宿主 Button 维护。 */
+        /* Language picker: the host's native Menu popup (anchor = native outline button). The rules below only do layout;
+           appearance (border/radius/hover/focus/disabled) is maintained by the host Button. */
         .cgpt-selectTrigger { max-width: 100%; }
         .cgpt-selectTrigger--open { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.08)); }
         .cgpt-selectLabel { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
         .cgpt-selectValue { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .cgpt-selectChevron { flex: none; color: var(--dsw-alias-label-tertiary); }
         .cgpt-selectChevronGlyph { flex: none; width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-top: 5px solid currentColor; color: var(--dsw-alias-label-tertiary); }
-        /* 兜底（宿主没有 Menu 时）：浏览器 <select>，度量照宿主 0.2.2 settings-form fields.module.css
-           的 .input —— 32px / r12 / bg-layer-1；同一页所有下拉/输入框尺寸一致、右缘对齐。 */
+        /* Fallback (when the host has no Menu): the browser <select>, with metrics from the host 0.2.2 settings-form fields.module.css
+           .input: 32px / r12 / bg-layer-1; every select/input on the page has the same size and right edge. */
         .cgpt-language { max-width: 100%; min-width: 0; height: var(--cgpt-input-height); padding: 0 var(--cgpt-input-pad-inline); font: inherit; font-size: 14px; line-height: 1.5; color: var(--dsw-alias-label-primary); background: var(--cgpt-input-bg); border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--cgpt-input-radius); }
         .cgpt-language:focus-visible { outline: none; border-color: var(--dsw-alias-state-business-primary); }
         .cgpt-input { min-width: 0; height: var(--cgpt-input-height); padding: 0 var(--cgpt-input-pad-inline); font: inherit; font-size: 14px; line-height: 1.5; color: var(--dsw-alias-label-primary); background: var(--cgpt-input-bg); border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--cgpt-input-radius); }
@@ -228,21 +228,21 @@ module.exports = {
         .cgpt-input::placeholder { color: var(--dsw-alias-label-tertiary); }
         .cgpt-input--host { width: 168px; max-width: 100%; }
         .cgpt-input--port { width: 96px; }
-        /* disclosure 箭头：宿主图标展开态旋转 SVG 本身；两边都取不到时退回 CSS 画的箭头。
-           绝不把 undefined 交给 React.createElement。 */
+        /* Disclosure arrow: the host icon rotates the SVG itself when expanded; when neither is available, fall back to a CSS-drawn arrow.
+           Never hand undefined to React.createElement. */
         .cgpt-chevron { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; flex: none; color: currentColor; pointer-events: none; }
         .cgpt-chevronIcon { display: block; width: 14px; height: 14px; transform-box: fill-box; transform-origin: center; transition: transform 160ms cubic-bezier(0.32, 0.72, 0, 1); }
         .cgpt-chevronIcon--expanded { transform: rotate(180deg); }
         .cgpt-chevronGlyph { display: block; width: 6px; height: 6px; margin-top: -3px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(45deg); transition: transform 160ms cubic-bezier(0.32, 0.72, 0, 1); }
         .cgpt-chevron[data-expanded="true"] .cgpt-chevronGlyph { transform: rotate(225deg); }
-        /* 错误/提示：错误照原生 failure/reason 形态（行内 flex + 错误色 + 可任意换行）。 */
+        /* Error/notice: errors follow the native failure/reason shape (inline flex + error colour + free wrapping). */
         .cgpt-alert { width: 100%; min-width: 0; margin: 0; font-size: 12px; line-height: 18px; }
         .cgpt-alert--error { display: flex; align-items: center; gap: 10px; color: var(--dsw-alias-state-error-primary, #d92d20); overflow-wrap: anywhere; white-space: pre-wrap; }
         .cgpt-alertText { flex: 1 1 auto; min-width: 0; }
-        /* 页面级事实（隐私说明）：以安静的小字跟随账号卡，不独立成区块。 */
+        /* Page-level fact (privacy note): quiet small text that follows the account card instead of being its own section. */
         .cgpt-note { width: 100%; margin: 0; padding: 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
         .cgpt-loading { margin: 0; padding: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }
-        /* 更新方式兜底（宿主没有 SegmentedControl 时退回两个 role=radio 按钮）。 */
+        /* Update-mode fallback (two role=radio buttons when the host has no SegmentedControl). */
         .cgpt-mode { display: flex; flex-wrap: wrap; gap: 4px; }
         .cgpt-mode .cgpt-btn[aria-checked="true"] { background: var(--dsw-alias-interactive-bg-hover, rgba(128,128,128,0.08)); border-color: var(--dsw-alias-brand-primary); }
         @media (max-width: 600px) { .cgpt-row { align-items: flex-start; } .cgpt-controls { justify-content: flex-start; margin-left: 0; } }
@@ -252,10 +252,10 @@ module.exports = {
     }
     installStyles();
 
-    // 按钮：优先宿主原生 Button（.sm + .outline，与插件详情页的「卸载」同一套几何）。
-    // 【不覆盖原生几何】走原生时只额外加 .cgpt-btn--danger（宿主没有 danger 变体），
-    // 绝不把 .cgpt-btn 的兜底几何叠到原生按钮上——那会用 border-radius 14px 顶掉
-    // Button.module.css .sm 的 var(--dsw-radius-sm) 8px，同一页里两种圆角。
+    // Button: prefer the host's native Button (.sm + .outline, same geometry as the plugin page's Uninstall).
+    // [Do not override native geometry] on the native path only .cgpt-btn--danger is added (the host has no danger variant);
+    // never stack .cgpt-btn's fallback geometry on a native button: its border-radius 14px would replace
+    // Button.module.css .sm's var(--dsw-radius-sm) 8px and the same page would have two radii.
     function cgptButton(props) {
       var danger = props.className ? props.className : '';
       if (NativeButton) {
@@ -286,10 +286,10 @@ module.exports = {
       }, props.children);
     }
 
-    // 状态徽章：软底胶囊（DSH 0.2.2 状态徽章语法，2026-11-13 与 dsh-bottom-info-bar 同步）。
-    // 底色由文字色派生（color-mix currentColor 14%）：tone 只改 color 一处，明暗主题
-    // 都不引入新的前景/背景配对。不再走宿主 Tag —— 它的 500 字重 / 10% 底 / 非 16px 高
-    // 与本页状态徽章规范不同（规范钦定 600 字重、16px 高、14% 底）。
+    // Status badge: soft pill (DSH 0.2.2 status-badge grammar, synced with dsh-bottom-info-bar on 2026-11-13).
+    // The fill is derived from the text colour (color-mix currentColor 14%): tone only changes color, and light/dark themes
+    // add no new foreground/background pair. The host Tag is no longer used: its 500 weight / 10% fill / non-16px height
+    // differ from this page's badge spec (600 weight, 16px tall, 14% fill).
     function cgptPill(props) {
       return h('span', {
         className: 'cgpt-pill cgpt-pill--' + props.tone,
@@ -297,9 +297,8 @@ module.exports = {
       }, props.children);
     }
 
-    // 折叠卡头的箭头：宿主原生下箭头优先（展开态旋转 SVG 本身，跨宿主版本仍是上下方向）；
-    // 导出名跟着宿主版本变过（Regular/Medium 档位 vs 旧的 14），都取不到时退回 CSS 画的箭头。
-    // 绝不把 undefined 交给 React.createElement（React #130 整块白屏的教训）。
+    // Disclosure arrow: native chevron first, CSS-drawn fallback last; never
+    // hand undefined to React.createElement (React #130 white screen).
     function cgptChevron(props) {
       var glyph = NativeChevron
         ? h(NativeChevron, { size: 14, className: 'cgpt-chevronIcon' + (props.expanded ? ' cgpt-chevronIcon--expanded' : '') })
@@ -311,8 +310,8 @@ module.exports = {
       }, glyph);
     }
 
-    // 二选一控件：宿主原生 SegmentedControl；取不到就退回一组 role=radio 的按钮
-    // （兜底路径同样受 .cgpt-mode 约束，交互语义保持「选中项 = aria-checked=true」）。
+    // Two-way control: the host's native SegmentedControl; when unavailable, fall back to a group of role=radio buttons
+    // (the fallback follows the same .cgpt-mode contract and keeps the semantics "selected = aria-checked=true").
     function cgptMode(props) {
       if (NativeSegmentedControl) {
         return h(NativeSegmentedControl, {
@@ -337,8 +336,8 @@ module.exports = {
         }));
     }
 
-    // 下拉选择：宿主原生 Menu 弹层（锚点 = 原生 outline 按钮，列表 = 原生菜单卡片）。
-    // 取不到 Menu 时才退回浏览器 <select>——那是操作系统自带控件，只是可用性兜底，不是设计目标。
+    // Dropdown: the host's native Menu popup (anchor = native outline button, list = native menu card).
+    // Fall back to the browser <select> only when Menu is unavailable: it is an OS control, kept for usability, not as a design goal.
     function cgptSelect(props) {
       var openPair = React.useState(false), open = openPair[0], setOpen = openPair[1];
       if (!NativeMenu) {
@@ -428,8 +427,8 @@ module.exports = {
       function runInstall(version, force) {
         return action('installUpdate', force ? { force: true } : null, 'install');
       }
-      // 安装前确认：宿主有原生 RiskConfirmation 就弹原生弹窗（勾选后才能点确认），
-      // 取不到才退回 window.confirm——两条路径都保证「不确认不安装」。
+      // Confirm before install: use the host's native RiskConfirmation when available (confirm unlocks after a checkbox),
+      // otherwise fall back to window.confirm; both paths guarantee "no install without confirmation".
       function confirmInstall(version, force) {
         if (typeof version !== 'string' || version.length === 0) return false;
         if (NativeRiskConfirmation) { setInstallAck(false); setPendingInstall({ version: version, force: !!force }); return false; }
@@ -444,10 +443,10 @@ module.exports = {
           }
         });
       }
-      // 重启方向：优先认 host 给的三分类 restartKind（'update' / 'rollback' / 'downgrade'）。
-      // 宿主还是旧版时（包文件已替换、DSH 没重启 —— 正是这块最常出问题的窗口）没有这个字段，
-      // 就用回滚记录现场判一次：只做字符串相等，不做版本比较（版本比较的唯一出口在 host）。
-      // 拿不到「用户点过回滚」的凭据就只能中性陈述，绝不替用户编一个他没做过的动作。
+      // Restart direction: prefer the host's three-way restartKind ('update' / 'rollback' / 'downgrade').
+      // An older host (files replaced, DSH not restarted - the window where this usually breaks) has no such field,
+      // so judge once from the rollback record: string equality only, no version comparison (the host is the single place for that).
+      // Without proof that the user rolled back, state the facts neutrally and never invent an action the user did not take.
       function cgptRestartKind(state) {
         if (!state) return null;
         if (state.restartKind === 'update' || state.restartKind === 'rollback' || state.restartKind === 'downgrade') return state.restartKind;
@@ -457,9 +456,9 @@ module.exports = {
           ? 'rollback' : 'downgrade';
       }
       var content = [];
-      // 行 = 宿主 .rowLine/.rowMain 的等价结构：左侧「标题 + 说明」文字列（flex:1）、右侧控件。
-      // descriptionNodes 用于分段控件那种「说明就是 tabpanel」的行——说明仍留在文字列里，
-      // 不另起一行，也不留悬空的 aria-controls。
+      // Row = the host's .rowLine/.rowMain equivalent: a title + description text column on the left (flex:1), the control on the right.
+      // descriptionNodes serves rows where the description is the tabpanel (segmented control): it stays in the text column,
+      // does not start a new line, and leaves no dangling aria-controls.
       function row(key, title, description, controls, descriptionNodes) {
         return h('div', { className: 'cgpt-row', key: key },
           hList('div', { className: 'cgpt-rowText' }, [
@@ -469,20 +468,20 @@ module.exports = {
           controls ? hList('div', { className: 'cgpt-controls' }, controls) : null);
       }
       var shown = function (version) { return version || t('ui.versionUnknown'); };
-      // 折叠状态：更新卡是 disclosure —— 卡头右侧「展开/收起」+ 箭头，grid 动画过渡；默认展开。
+      // Collapse state: the update card is a disclosure - Expand/Collapse + arrow on the right of the head, grid animation; open by default.
       var openState = React.useState(true), open = openState[0], setOpen = openState[1];
       if (state) {
         var latest = state.latest;
         var held = state.holdVersion && state.holdVersion === latest;
-        // 版本归属在包管理器手上时（profile 的 spec 钉死了来源/精确版本/tag）：自更新只报告
-        // 不落地，点了「安装」也不会装 —— 卡头直接说明白，并把安装按钮收掉，免得点了没反应。
+        // When the package manager owns the version (the profile spec pins a source/exact version/tag), self-update only reports
+        // and does not write; clicking Install would do nothing - say so in the head and hide the install button.
         var managed = state.installOwner && state.installOwner.selfUpdateAllowed === false;
         var managedSpec = managed && state.installOwner.spec ? state.installOwner.spec : '';
-        // 方向由 host 判定（见 updateStatePayload）：update = 磁盘已是新版待重启；rollback = 用户点过回滚、
-        // 磁盘比运行版本旧；downgrade = 磁盘比运行版本旧，但不是用户回滚的（插件被外部装成了旧版）。
-        // 三者都只有重启才生效，但说法必须分开：把外部降级说成「已回滚」既冤枉用户又让人看不懂。
+        // Direction is decided by the host (see updateStatePayload): update = disk is newer, restart pending; rollback = the user rolled back and
+        // disk is older than the running version; downgrade = disk is older but not from a user rollback (something else installed an old version).
+        // All three only take effect after a restart, but they must be worded differently: calling an external downgrade a rollback blames the user and confuses.
         var restartKind = cgptRestartKind(state);
-        // 卡头摘要 = 状态结论一句话（一级卡头的说明位），正文只补事实与动作，不再重复结论。
+        // Head summary = the status conclusion in one line (the level-1 description slot); the body only adds facts and actions, never repeats it.
         var summary = t(latest ? 'ui.updateUpToDate' : 'ui.updateErrorCheckFailed');
         if (state.disabled) summary = t('ui.updateDisabled');
         else if (phase === 'install') summary = t('ui.updateInstalling', { version: shown(latest) });
@@ -499,15 +498,15 @@ module.exports = {
           var relative = minutes < 1 ? t('ui.timeJustNow') : minutes < 60 ? t('ui.timeMinutesAgo', { n: minutes }) : minutes < 1440 ? t('ui.timeHoursAgo', { n: Math.floor(minutes / 60) }) : t('ui.timeDaysAgo', { n: Math.floor(minutes / 1440) });
           facts.push(t('ui.versionLastCheck', { time: relative }));
         }
-        // 提醒以胶囊形式展示在相关行内（不做独立提醒区块）：待重启是可预期流程（中性胶囊），
-        // 更新失败才用危险胶囊。底色由文字色派生，tone 只换 color 一处。
+        // Notices appear as pills inside the relevant row (no separate notice block): restart-pending is expected (neutral pill),
+        // only update failure uses the danger pill. The fill derives from the text colour, so tone changes color only.
         var badges = [];
         if (!state.disabled && state.lastError) badges.push(cgptPill({ key: 'pill-failed', tone: 'danger', children: t('ui.updateFailedBadge') }));
         else if (!state.disabled && state.pendingRestart) badges.push(cgptPill({ key: 'pill-restart', tone: 'neutral', children: t('ui.updateRestartBadge') }));
         var buttons = state.disabled ? null : [cgptButton({ key: 'check', disabled: !!phase, onClick: check, children: t(phase === 'check' ? 'ui.updateChecking' : 'ui.updateCheckNow') })];
         if (buttons && state.available && latest && !held && !managed && !state.pendingRestart) buttons.push(cgptButton({ key: 'install', disabled: !!phase, onClick: function () { confirmInstall(latest, false); }, children: t('ui.updateInstallNow', { version: latest }) }));
-        // 状态行说明 = 页面级事实（更新不动登录信息）+ 版本事实清单；上次动作失败时
-        // 错误详情跟在事实后面（原生 failure/reason 形态），不再单独占一行。
+        // Status-row description = page-level fact (updates do not touch sign-in data) + the version fact list; after a failure
+        // the error detail follows the facts (native failure/reason shape) instead of taking its own line.
         var stateDescNodes = [];
         if (!state.disabled) stateDescNodes.push(h('div', { className: 'cgpt-rowDesc', key: 'intro' }, t('ui.versionAndUpdateDesc')));
         stateDescNodes.push(h('div', { className: 'cgpt-rowDesc', key: 'facts' }, facts.join(' · ')));
@@ -519,8 +518,8 @@ module.exports = {
         }
         content.push(row('state', t('ui.updateStateTitle'), null, badges.concat(buttons), stateDescNodes));
         if (!state.disabled) {
-          // 原生分段控件是 tablist：每个 tab 的 aria-controls 指向 <id>-<value>-panel。
-          // 说明本身充当 panel（放在行的文字列里，非选中项 hidden），页面上不留悬空引用。
+          // The native segmented control is a tablist: each tab's aria-controls points at <id>-<value>-panel.
+          // The description itself is the panel (inside the row's text column, hidden when unselected), so no reference dangles.
           var modeValue = state.autoUpdate === false ? 'manual' : 'auto';
           var modePanels = ['auto', 'manual'].map(function (value) {
             return h('div', {
@@ -546,9 +545,9 @@ module.exports = {
               onChange: function (mode) { action('setUpdateAuto', { enabled: mode === 'auto' }, 'mode'); },
             })
           ], modePanels));
-          // 逃生门只在新版已装好但还没重启（restartKind === 'update'，此时退回最省事）或上次更新失败时出现。
-          // 磁盘已经比运行中旧（'rollback' / 'downgrade'）时不再显示：回滚过的那次 pendingVersion 已清空，
-          // 外部降级则根本没有可回滚的对象，点了也没意义。标题位放「为什么」，动作按钮在右。
+          // The escape hatch appears only when the new version is on disk but not restarted (restartKind === 'update', where rolling back is easiest) or the last update failed.
+          // It is hidden when disk is older than running ('rollback' / 'downgrade'): a rollback clears pendingVersion,
+          // and an external downgrade has nothing to roll back to. The title says why; the action button sits on the right.
           var rollback = restartKind === 'update' || !!state.lastError;
           if (rollback || held) content.push(row('fallback', t(rollback ? 'ui.updateFallbackWhy' : 'ui.updateHoldWhy'), null, [
             rollback ? cgptButton({ key: 'rollback', disabled: !!phase, onClick: function () { action('rollbackUpdate', null, 'rollback'); }, children: t('ui.updateRollback') }) : null,
@@ -557,7 +556,7 @@ module.exports = {
         }
       } else content.push(h('p', { className: 'cgpt-loading', key: 'loading' }, t(error ? 'ui.versionUnavailable' : 'ui.loading')));
       if (error) content.push(h('p', { className: 'cgpt-alert cgpt-alert--error', role: 'alert', key: 'error' }, t(error)));
-      // 安装确认弹窗：宿主原生 RiskConfirmation（勾选前确认按钮为禁用态）。
+      // Install confirmation dialog: the host's native RiskConfirmation (confirm is disabled until the checkbox is ticked).
       var installDialog = pendingInstall && NativeRiskConfirmation ? h(NativeRiskConfirmation, {
         open: true,
         title: t('ui.updateConfirmTitle'),
@@ -572,8 +571,8 @@ module.exports = {
         onCancel: function () { setPendingInstall(null); },
         onConfirm: function () { var requested = pendingInstall; setPendingInstall(null); runInstall(requested.version, requested.force); },
       }) : null;
-      // 更新卡 = 一张设置卡：可折叠一级卡头（标题 + 动态摘要）+ grid 动画折叠体。
-      // 收合态三件套：0fr（无高度）+ visibility（不可见且不可聚焦）+ aria-hidden（读屏隐藏）。
+      // Update card = a settings card: a collapsible level-1 head (title + dynamic summary) + a grid-animated body.
+      // The collapsed state combines 0fr (no height) + visibility (invisible and unfocusable) + aria-hidden (hidden from screen readers).
       var headDesc = state ? summary : t(error ? 'ui.versionUnavailable' : 'ui.loading');
       return hList('section', { className: 'cgpt-card', 'aria-labelledby': 'cgpt-update-title' }, [
         hList('button', {
@@ -603,8 +602,8 @@ module.exports = {
       ]);
     }
 
-    // ---------- 插件配置页组件 ----------
-    // ---------- 网络代理卡 ----------
+    // ---------- Plugin settings page components ----------
+    // ---------- Network proxy card ----------
     function proxyWarningText(code) {
       var keys = {
         'pac-unsupported': 'proxy.warn.pac-unsupported',
@@ -806,7 +805,7 @@ module.exports = {
       var unbindOpen = unbindPair[0], setUnbindOpen = unbindPair[1];
       var unbindAckPair = React.useState(false);
       var unbindAck = unbindAckPair[0], setUnbindAck = unbindAckPair[1];
-      // 结果提示：宿主原生 Toast（失败文案自带警示图标）；取不到才退回 alert。
+      // Result notice: the host's native Toast (failure copy carries its own warning icon); fall back to alert only when unavailable.
       var notify = React.useCallback(function (text) {
         if (NativeToast) setToast({ id: Date.now(), text: text });
         else alert(text);
@@ -816,14 +815,14 @@ module.exports = {
       }, []);
 
 
-      // 加载状态 + 轮询
+      // Loading state + polling
       var load = React.useCallback(function () {
         rpc('getCodexBridgeStatus').then(function (s) { setStatus(s); }).catch(function (e) { setStatus({ ok: false, loadFailed: true, error: { message: t('ui.loadFailed') } }); });
       }, []);
 
       React.useEffect(function () {
         load();
-        var timer = window.setInterval(load, 5000); // 每 5s 刷新一次（授权中时更快感知）
+        var timer = window.setInterval(load, 5000); // refresh every 5s (faster feedback while authorizing)
         return function () {
           window.clearInterval(timer);
           if (pollRef.current !== null) {
@@ -833,7 +832,7 @@ module.exports = {
         };
       }, [load]);
 
-      // 授权按钮处理
+      // Authorize button handler
       var handleAuthorize = React.useCallback(function () {
         if (authorizing) return;
         setAuthorizing(true);
@@ -843,11 +842,11 @@ module.exports = {
             setAuthorizing(false);
             return;
           }
-          // 打开浏览器授权页（window.open 兜底；host 也会尝试 open shell）
+          // Open the authorization page (window.open fallback; the host also tries to open a shell)
           // Only the official authorization endpoint is opened, and without a
           // window handle back into this page.
           if (res.authorizeUrl && /^https:\/\/auth\.openai\.com\//.test(res.authorizeUrl)) window.open(res.authorizeUrl, '_blank', 'noopener,noreferrer');
-          // 轮询直到完成；组件卸载或授权结束时必须清理定时器
+          // Poll until done; the timer must be cleared on unmount or when authorization ends
           if (pollRef.current !== null) window.clearInterval(pollRef.current);
           pollRef.current = window.setInterval(function () {
             rpc('getCodexBridgeStatus').then(function (s) {
@@ -882,8 +881,8 @@ module.exports = {
         }).finally(function () { setRefreshingModels(false); });
       }, [refreshingModels, notify]);
 
-      // 解绑：宿主有原生 RiskConfirmation 就先弹原生确认（勾选后才能点确认），
-      // 取不到才退回 window.confirm——两条路径都保证「未确认不解绑」。
+      // Unbind: use the host's native RiskConfirmation when available (confirm unlocks after a checkbox),
+      // otherwise fall back to window.confirm; both paths guarantee "no unbind without confirmation".
       var runUnbind = React.useCallback(function () {
         rpc('unbindCodex').then(function (res) {
           if (res.ok) { load(); } else { notify(t('ui.unbindFailed') + (errorText(res.error) || t('ui.retry'))); }
@@ -894,7 +893,7 @@ module.exports = {
         if (confirm(t('ui.unbindConfirm'))) runUnbind();
       }, [runUnbind]);
 
-      // 格式化时间戳
+      // Format timestamps
       function fmtTime(ms) {
         if (!ms) return '—';
         var d = new Date(ms);
@@ -910,15 +909,15 @@ module.exports = {
         return h > 0 ? h + 'h' + p(m) + 'm' : p(m) + ':' + p(s);
       }
 
-      // 页面内不再放标题：详情页顶部已经写了插件名与描述，复述一遍纯属重复。
-      // 页面 = 三张设置卡（账号与绑定 / 语言 / 版本与更新），卡间 8px；卡内分层只靠留白。
-      // 页面级事实（隐私）以安静小字跟随账号卡，不独立成区块。
+      // No title inside the page: the detail page already shows the plugin name and description, so repeating them is noise.
+      // The page = three settings cards (account and binding / language / version and updates), 8px apart; inside a card, hierarchy is whitespace only.
+      // Page-level facts (privacy) follow the account card as quiet small text instead of becoming a section.
       var note = h('p', { className: 'cgpt-note' }, t('ui.privacyNote'));
       var languageChoices = [{ value: 'auto', label: t('language.auto') }].concat(languageRuntime.options().map(function (language) {
         return { value: language.id, label: language.label };
       }));
-      // 卡 2「语言」：卡头讲清楚跟随策略，行内左「界面语言」、右下拉；保存失败红字
-      // 以行内说明展示，不做独立提醒区块。
+      // Card 2 "Language": the head explains the follow policy, the row has "Interface language" on the left and the dropdown on the right;
+      // a save failure is shown as inline red text, not a separate notice block.
       var languageCard = hList('section', { className: 'cgpt-card', 'aria-labelledby': 'cgpt-language-title', key: 'language-card' }, [
         hList('div', { className: 'cgpt-cardHead' }, [
           h('span', { id: 'cgpt-language-title', className: 'cgpt-cardTitle', role: 'heading', 'aria-level': 2 }, t('language.title')),
@@ -947,8 +946,8 @@ module.exports = {
         ]),
       ]);
 
-      // 卡 3「推理档位」：默认档位写进路由的 reasoning 字段，新会话按它起步；
-      // 单个会话的临时档位在模型菜单里选，两者互不覆盖。
+      // Card 3 "Reasoning effort": the default level is written into the route's reasoning field and new sessions start from it;
+      // a per-session temporary level is chosen in the model menu, and the two never overwrite each other.
       var effortInfo = status && status.effort ? status.effort : null;
       var effortLevels = effortInfo && Array.isArray(effortInfo.levels) ? effortInfo.levels : [];
       var effortNotApplied = !!(effortInfo && effortInfo.preference !== 'auto' && effortInfo.applied === null);
@@ -987,8 +986,8 @@ module.exports = {
         ]),
       ]) : null;
 
-      // 三态：未绑定（中性引导）/ 已连接（绿）/ 需要注意（红，绑定还在但状态异常）。
-      // 未绑定绝不显示红字——那不是错误，是正常起点。
+      // Three states: unbound (neutral guidance) / connected (green) / needs attention (red: bound but the state is unhealthy).
+      // Unbound never shows red text: that is not an error, it is the normal starting point.
       var bound = !!(status && status.bound);
       var errorMsg = status ? errorText(status.error) : '';
       var needsAttention = bound && !!errorMsg;
@@ -1002,9 +1001,9 @@ module.exports = {
         accountDesc = parts.length > 0 ? parts.join(' · ') : t('ui.accountUnavailable');
       }
 
-      // 卡 1「账号与绑定」：一级卡头的说明位放动态摘要（当前状态一句话 + 账号信息），
-      // 正文行只补细节与动作，绝不复述卡头已经说过的结论。
-      // 「读不到状态」是 RPC 失败的合成状态（loadFailed 标记），不是绑定生命周期的一环。
+      // Card 1 "Account and binding": the level-1 description holds a dynamic summary (current state in one line + account info);
+      // body rows only add details and actions and never repeat the head's conclusion.
+      // "Cannot read status" is a synthetic state for a failed RPC (loadFailed), not part of the binding lifecycle.
       var bindingHeadDesc = !status
         ? t('ui.loading')
         : status.loadFailed
@@ -1013,7 +1012,7 @@ module.exports = {
             ? t('ui.statusUnbound')
             : [needsAttention ? t('ui.needsAttention') : t('ui.connected')].concat(accountDesc ? [accountDesc] : []).join(' · ');
 
-      // 状态胶囊已经写了「已连接 / 需要注意」，出错时红字说明跟在状态行说明位，都不再复述。
+      // The pill already says connected / needs attention; on error the red text sits in the status row's description slot, without repeating either.
       var statusDesc = !bound
         ? null
         : needsAttention
@@ -1022,7 +1021,7 @@ module.exports = {
             ? t('ui.statusExpires', { time: fmtTime(status.expiresAt), left: fmtCountdown(status.expiresAt - Date.now()) })
             : null);
 
-      // 状态胶囊跟账号行走（状态属于账号）；使用状态行右侧只放动作按钮，同一屏不重复结论。
+      // The pill travels with the account row (status belongs to the account); the status row's right side holds only action buttons, so one screen never repeats a conclusion.
       var statusControls = !bound
         ? [cgptButton({ key: 'auth', onClick: handleAuthorize, disabled: authorizing, children: bindLabel })]
         : [
@@ -1045,7 +1044,7 @@ module.exports = {
           })),
         ]));
       }
-      // 红字只说清楚出了什么事：动手的按钮在同行右侧，同屏不再放第二个同样的按钮。
+      // Red text only explains what happened: the button that fixes it is on the same row, so no duplicate button appears on screen.
       bindingRows.push(hList('div', { className: 'cgpt-row', key: 'status' }, [
         hList('div', { className: 'cgpt-rowText' }, [
           h('div', { className: 'cgpt-rowTitle' }, t('ui.status')),
@@ -1055,7 +1054,7 @@ module.exports = {
         ]),
         hList('div', { className: 'cgpt-controls' }, statusControls),
       ]));
-      // 加载中时账号卡只渲染卡头（说明位 = 加载中），状态未知就不假装有正文。
+      // While loading, the account card renders only its head (description = loading); unknown status is never faked as body content.
       var bindingCard = hList('section', { className: 'cgpt-card', 'aria-labelledby': 'cgpt-binding-title', key: 'binding-card' }, [
         hList('div', { className: 'cgpt-cardHead' }, [
           h('span', { id: 'cgpt-binding-title', className: 'cgpt-cardTitle', role: 'heading', 'aria-level': 2 }, t('ui.bindingCardTitle')),
@@ -1097,7 +1096,7 @@ module.exports = {
       ]);
     }
 
-    // 详情页顶部与插件列表用的描述就是这里的 summary 视图，随 DSH 语言取中/英。
+    // The description used at the top of the detail page and in the plugin list is the summary view here, in Chinese/English per DSH's language.
     function SubscriptionBundleConfig(props) {
       if (props && props.view === 'summary') {
         return h('span', { className: 'dshChatGPTBundleSummary' }, t('meta.description'));
@@ -1105,7 +1104,7 @@ module.exports = {
       return h(SubscriptionPage, props);
     }
 
-    // 当前 DSH 的插件页是外部 bundle 的唯一配置入口；key 必须等于 bundle 包名。
+    // The current DSH plugin page is the only configuration entry for an external bundle; key must equal the bundle package name.
     var dispose = slots.inject('plugins.bundle.config', function () {
       return slots.register(
         {

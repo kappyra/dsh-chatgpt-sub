@@ -1,14 +1,14 @@
-// dsh-chatgpt-sub — 失败路径回归（2026-11-24 全量自查 A1–A7）
+// dsh-chatgpt-sub — failure-path regressions (2026-11-24 full self-audit A1–A7)
 //
-// 这一类问题反复出现过几轮，共同形态是「失败不报告，或者一失败就毁状态」：
-//   A1  请求体超限时把 socket 毁了，413 响应永远发不出去；
-//   A2  模型目录读不到时吞掉失败、写空路由、假报「已连接」；
-//   A3  续期遇网络抖动失败时，没人把仍有效的旧令牌注回去，全线 401；
-//   A4  重新绑定中途失败时，把用户原本可用的旧登录一起删掉；
-//   A5  定时同步与授权流程并发交错，写回可能覆盖刚保存的新会话；
-//   A6  模型列表里一条带 visibility 字段，其余没带的被整批丢弃；
-//   A7  若干网络错误码认不出来，只能显示「认不出来的失败」。
-// 全部用例走真实路径：真 HTTP 服务器、真代理、真授权回调；网络上游用受控替身。
+// This class of bug has come back several rounds; the common shape is "failure goes unreported, or one failure destroys state":
+//   A1  An oversized request body destroys the socket, so the 413 response can never be sent;
+//   A2  An unreadable model catalog swallows the failure, writes an empty route and falsely reports "connected";
+//   A3  Refresh fails on a network blip and nobody puts the still-valid old token back, so everything 401s;
+//   A4  A rebind fails midway and deletes the user's previously working login along with it;
+//   A5  Scheduled sync interleaves with the authorization flow, so the write-back can overwrite a just-saved new session;
+//   A6  One entry in the model list carries a visibility field and the rest, which do not, are dropped wholesale;
+//   A7  Several network error codes are unrecognized, so all it can show is "unrecognized failure".
+// Every case follows the real path: real HTTP server, real proxy, real authorization callback; the network upstream is a controlled stand-in.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { generateKeyPairSync, sign } from 'node:crypto'
@@ -41,7 +41,7 @@ async function pollUntil(fn, timeoutMs) {
 }
 
 // =====================================================================================
-// A6 / A7：纯函数
+// A6 / A7: pure functions
 // =====================================================================================
 {
   const mixed = parseModelList({ models: [
@@ -72,7 +72,7 @@ async function pollUntil(fn, timeoutMs) {
 }
 
 // =====================================================================================
-// 推理档位：parseModelList 从 supported_reasoning_levels 建档位表
+// Reasoning levels: parseModelList builds the effort table from supported_reasoning_levels
 // =====================================================================================
 {
   const withLevels = parseModelList({ models: [
@@ -96,7 +96,7 @@ async function pollUntil(fn, timeoutMs) {
   console.log('parseModelList reasoning levels: PASS')
 }
 {
-  // 输入模态：目录的 input_modalities 映射成 DSH 的 input；DSH 不认的值丢掉。
+  // Input modalities: the catalog's input_modalities maps to DSH's input; values DSH does not recognize are dropped.
   const withModalities = parseModelList({ models: [
     { slug: 'vision', input_modalities: ['text', 'image'] },
     { slug: 'shout', input_modalities: ['TEXT', 'Image', 'image', 'audio'] },
@@ -126,7 +126,7 @@ async function pollUntil(fn, timeoutMs) {
   assert.deepEqual(byId('reversed').input, ['text', 'image'], '顺序固定 text 在前')
   assert.deepEqual(byId('shadowed').input, ['text', 'image'], '主字段为空不能遮住备用拼写')
   assert.deepEqual(byId('shadowed2').input, ['text', 'image'], '主字段全是陌生模态不能遮住备用拼写')
-  // 属性：任意模态组合收敛后只可能是 undefined / [text] / [text, image]
+  // Property: after convergence any modality combination can only be undefined / [text] / [text, image]
   const pool = ['text', 'image', 'audio', 'TEXT', ' image ', '', 42, null]
   for (let mask = 0; mask < (1 << pool.length); mask++) {
     const raw = pool.filter((_, i) => mask & (1 << i))
@@ -140,7 +140,7 @@ async function pollUntil(fn, timeoutMs) {
 }
 
 // =====================================================================================
-// A1（代理侧）：超限请求必须真收到 413，而不是连接被重置
+// A1 (proxy side): an oversized request must actually receive a 413, not a reset connection
 // =====================================================================================
 {
   const proxy = await startResponsesProxy({
@@ -171,7 +171,7 @@ async function pollUntil(fn, timeoutMs) {
 }
 
 // =====================================================================================
-// host 级装置：与 test-siwc-flow 同形态（内存凭据/设置 + 真实 RPC 服务器）
+// Host-level fixture: same shape as test-siwc-flow (in-memory credentials/settings + a real RPC server)
 // =====================================================================================
 const HOST_ID = 'urn:uuid:11111111-1111-4111-8111-111111111111'
 let importCounter = 0
@@ -302,7 +302,7 @@ function seedFlag(overrides) {
 }
 
 // =====================================================================================
-// A1（host 侧）：RPC 请求体超限同样必须真收到 413
+// A1 (host side): an oversized RPC request body must likewise actually receive a 413
 // =====================================================================================
 {
   const plugin = await startPlugin({
@@ -319,7 +319,7 @@ function seedFlag(overrides) {
 }
 
 // =====================================================================================
-// A2：模型目录读不到 → 报 models.* 错误、不写路由、不假报已连接
+// A2: model catalog unreadable → report a models.* error, write no route, do not falsely report connected
 // =====================================================================================
 {
   const plugin = await startPlugin({
@@ -346,7 +346,7 @@ function seedFlag(overrides) {
 }
 
 // =====================================================================================
-// 旧绑定只存了 id 和名字：下轮同步拉目录补档位，手工改过的配置不许被覆盖。
+// A legacy binding stores only id and name: the next sync fetches the catalog to fill in effort levels, and hand-edited configuration must not be overwritten.
 // =====================================================================================
 {
   const ids = ['discovered', 'disabled', 'override', 'off-supported', 'custom-off', 'missing', 'previous', 'unknown-only']
@@ -417,7 +417,7 @@ function seedFlag(overrides) {
 }
 
 // =====================================================================================
-// 目录一直拉不到：沿用旧缓存、路由照常写、版本号不升级，下轮再试。
+// The catalog stays unreachable: keep the old cache, write the route as usual, do not bump the version, and retry next round.
 // =====================================================================================
 {
   let attempts = 0
@@ -443,8 +443,8 @@ function seedFlag(overrides) {
 }
 
 // =====================================================================================
-// 路由必须声明 supportsStrictMode，否则 pi-ai 不发 strict 标志、可选参数
-// 的工具会被上游塞进多余的空字符串；用户自己写的 compat 优先。
+// The route must declare supportsStrictMode, otherwise pi-ai does not send the strict flag and
+// tools with optional parameters get extra empty strings from the upstream; the user's own compat wins.
 // =====================================================================================
 {
   const plugin = await startPlugin({
@@ -470,7 +470,7 @@ function seedFlag(overrides) {
 }
 
 // =====================================================================================
-// A3：续期遇网络失败 → 仍有效的旧令牌要注回去，错误照样报告
+// A3: refresh hits a network failure → the still-valid old token must be put back, and the error is still reported
 // =====================================================================================
 {
   const plugin = await startPlugin({
@@ -502,7 +502,7 @@ function seedFlag(overrides) {
 }
 
 // =====================================================================================
-// A5：授权进行中，定时同步必须跳过（不许触发续期写回）
+// A5: while authorization is in flight, scheduled sync must skip (must not trigger a refresh write-back)
 // =====================================================================================
 {
   let refreshCalls = 0
@@ -533,8 +533,8 @@ function seedFlag(overrides) {
       const s = await plugin.status()
       return s.ok ? s : null
     })
-    // 初始同步已落定。把会话改成「需要续期」，再开一段授权流程挂住，
-    // 然后手动触发定时同步的那一轮：授权没结束前，它不许碰续期。
+    // The initial sync has settled. Mark the session as "needs refresh", start an authorization flow and leave it hanging,
+    // then manually trigger a scheduled-sync round: before authorization finishes, it must not touch refresh.
     const record = plugin.records.get('chatgpt-sub/session')
     record.payload.expiresAt = Date.now() + 60_000
     refreshCalls = 0
@@ -550,7 +550,7 @@ function seedFlag(overrides) {
 }
 
 // =====================================================================================
-// A4：重新绑定中途拉模型失败 → 恢复旧会话，而不是把登录删掉
+// A4: fetching models fails midway through a rebind → restore the old session instead of deleting the login
 // =====================================================================================
 {
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })

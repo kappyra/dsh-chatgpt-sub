@@ -1,16 +1,16 @@
-// dsh-chatgpt-sub — HTTP 请求体读取（host 的 RPC 路由与本地代理共用）
+// dsh-chatgpt-sub — HTTP request body reader (shared by the host RPC routes and the local proxy)
 //
-// 为什么单独一份：两处以前各抄一份 readBody，超限时都在 reject 的同一 tick 里
-// req.destroy()。IncomingMessage.destroy() 会把底层 socket 一并毁掉，于是调用方
-// 随后想发的 413 响应根本写不出去——客户端只看到连接被重置，只能按网络故障
-// 去猜。413 发不出去，限额本身形同虚设。
+// Why a separate copy: both sites used to have their own readBody, and on overflow they called
+// req.destroy() in the same tick as the rejection. IncomingMessage.destroy() also destroys the underlying socket, so
+// the 413 response the caller wanted to send could never be written - the client only saw a connection reset and
+// had to guess it was a network failure. A 413 that cannot be sent makes the limit meaningless.
 //
-// 这里的契约：
-//   - 超限 → 立刻以带 status 413 的错误 reject，但不毁连接；后续数据只排空、
-//     不再缓存（data 监听保持挂载，流自然保持 flowing，读完即弃）。
-//   - 调用方据此把 413 响应真正写回客户端，并带上 connection: close，
-//     响应送达后由服务端关连接，不给未读完的请求体留半开状态。
-//   - 未超限 → 'end' 时以 utf8 字符串 resolve；流本身报错则原样 reject。
+// Contract here:
+//   - over the limit -> reject immediately with an error carrying status 413, without destroying the connection; later data is only drained,
+//     not buffered (the data listener stays attached so the stream keeps flowing and is discarded as it is read).
+//   - the caller can then write the real 413 response back, with connection: close,
+//     and the server closes after delivery, leaving no half-open request body.
+//   - under the limit -> resolve with the utf8 string on 'end'; a stream error rejects as-is.
 
 export function readRequestBody(req, maxBytes) {
   return new Promise(function (resolve, reject) {

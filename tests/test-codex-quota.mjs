@@ -1,4 +1,4 @@
-// Codex 额度通道：只续期已存在的 Codex 登录文件，不创建、不碰其他结构。
+// Codex quota channel: only renew an existing Codex login file; do not create it or touch other structures.
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -30,7 +30,7 @@ function writeAuth(expSec, extra) {
   }, extra || {})), { mode: 0o600 })
 }
 
-// 把文件 mtime 回拨两小时：模拟 Codex CLI 近期没在运行、不会自己续期。
+// Move the file's mtime back two hours: simulate that Codex CLI has not been running recently and will not renew it itself.
 function makeIdle() {
   const past = new Date(now - 2 * 3600 * 1000)
   utimesSync(file, past, past)
@@ -72,9 +72,9 @@ try {
   assert.equal(after.auth.tokens.account_id, 'acct-1')
   assert.equal(after.auth.auth_mode, 'oauth')
   assert.ok(decodeJwtExp(after.auth.tokens.access_token) > nowSec + 3000)
-  // POSIX 位只在支持权限位的文件系统上有意义。Windows/NTFS 没有等价权限位，
-  // statSync().mode 的低位恒为 0o666（无论文件是否只对当前用户可写），
-  // 所以在这类平台上断言 0o600 只会得到一个与实现无关的假失败。
+  // POSIX bits are meaningful only on filesystems that support permission bits. Windows/NTFS has no equivalent permission bits,
+  // and the low bits of statSync().mode are always 0o666 (regardless of whether the file is writable only by the current user),
+  // so asserting 0o600 on such platforms would only produce an implementation-independent false failure.
   if (process.platform !== 'win32') {
     assert.equal(statSync(file).mode & 0o777, 0o600)
   }

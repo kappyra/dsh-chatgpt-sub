@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# dsh-chatgpt-sub — 一键卸载脚本
-# 用法：./uninstall.sh [--profile <name>]
-# 清理范围（本插件添加的内容）：profile 里的插件条目 + openai-codex 路由配置 +
-# OPENAI_CODEX_API_KEY 凭据 + 绑定标记目录。
-# 保留：~/.codex/auth.json（codex CLI 自己的登录态，绝不删除）。
+# dsh-chatgpt-sub — one-shot uninstall script
+# Usage: ./uninstall.sh [--profile <name>]
+# What it cleans up (everything this plugin added): the plugin entry in the profile + the openai-codex route configuration +
+# the OPENAI_CODEX_API_KEY credential + the binding marker directory.
+# Kept: ~/.codex/auth.json (the codex CLI's own login state, never deleted).
 set -euo pipefail
 
 PROFILE="web"
@@ -27,7 +27,7 @@ if [[ "$IS_DESKTOP" == "1" ]]; then
   echo "    请在客户端内「插件」页卸载 dsh-chatgpt-sub；下面继续清理本插件的配置与凭据。"
 else
   echo "==> 从 profile '$PROFILE' 卸载 dsh-chatgpt-sub"
-  # 兼容两次包名：dsh-chatgpt-sub（现名）与 dsh-chatgpt-subscription（0.3.x 旧名）
+  # Covers both package names: dsh-chatgpt-sub (current) and dsh-chatgpt-subscription (the old 0.3.x name)
   REMOVED=0
   for PKG in dsh-chatgpt-sub dsh-chatgpt-subscription; do
     if dsh plugin --profile "$PROFILE" remove "$PKG"; then REMOVED=1; fi
@@ -60,7 +60,7 @@ if [[ "$DATA_DIR" == "/" || "$DATA_DIR" == "$HOME" || -z "$DATA_DIR" ]]; then
   echo "错误：拒绝删除危险路径"; exit 1
 fi
 rm -rf -- "$DATA_DIR"
-# 旧包名时代的目录只在用户没自定义 DATA_DIR 时才清（自定义目录永远只删用户指的那一个）
+# The directory from the old package name is only cleaned when the user has not customized DATA_DIR (a custom directory always deletes only the one the user pointed at)
 if [[ -z "${DSH_CHATGPT_DATA_DIR:-}" && -d "$LEGACY_DATA_DIR" ]]; then
   rm -rf -- "$LEGACY_DATA_DIR"
 fi

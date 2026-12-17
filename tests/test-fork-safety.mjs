@@ -1,9 +1,9 @@
-// fork 安全约束：fork 构建不得被上游 npm 发版悄悄换掉自己的文件。
+// Fork safety constraint: a fork build must not have its own files silently replaced by an upstream npm release.
 //
-// 背景：本仓库是上游 dsh-chatgpt-sub 的 fork，包名与上游相同。插件的自更新检查的是
-// npm 上「同名包」的最新版；若照常启用，上游一发版就会把本 fork 的 lib/ 换成上游代码，
-// 用户批准的代码被未审阅的代码替换。因此 fork 构建默认关闭自更新，只有显式
-// DSH_CHATGPT_SELF_UPDATE=on 才打开。
+// Background: this repository is a fork of upstream dsh-chatgpt-sub, with the same package name. The plugin's self-update checks
+// the latest version of the "same-named package" on npm; if left enabled as usual, one upstream release would replace this fork's lib/ with upstream code,
+// swapping user-approved code for unreviewed code. Fork builds therefore disable self-update by default; it is enabled only by an explicit
+// DSH_CHATGPT_SELF_UPDATE=on.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -18,7 +18,7 @@ const client = readFileSync(join(root, 'src', 'client-bundle.js'), 'utf8')
 assert.equal(pkg.dshFork, true, 'this repository must declare dshFork in package.json')
 assert.equal(isForkBuild(), true, 'isForkBuild() reads the marker from package.json')
 
-// 门控必须按 fork 分支走：默认关闭，=on 才开。
+// The gate must follow the fork branch: off by default, on only with =on.
 assert.match(
   host,
   /const SELF_UPDATE_ENABLED = \(isForkBuild\(\)\s*\n\s*\? process\.env\.DSH_CHATGPT_SELF_UPDATE === 'on'/,
@@ -27,7 +27,7 @@ assert.match(
 assert.match(host, /forkBuild: isForkBuild\(\)/, 'the update state must tell the client this is a fork build')
 assert.match(client, /ui\.updateDisabledForkWhy/, 'the disabled reason must be fork-specific, not the source-install one')
 
-// 上游的发版/自动合并流水线在 fork 里既无密钥也不该跑。
+// Upstream's release/auto-merge pipelines have no keys in the fork and should not run there either.
 for (const retired of ['auto-merge-own.yml', 'publish-npm.yml', 'release-please.yml', 'verify-npm-release.yml']) {
   let exists = true
   try { readFileSync(join(root, '.github', 'workflows', retired)) } catch { exists = false }

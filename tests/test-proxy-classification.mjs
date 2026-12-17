@@ -1,24 +1,24 @@
-// dsh-chatgpt-sub — 本地 Responses 代理的上游失败分类
+// dsh-chatgpt-sub — upstream failure classification for the local Responses proxy
 //
-// 背景：代理以前对上游失败只回一句「Could not reach ChatGPT」，调用方无从判断
-// 是 DNS 不通、代理端口没起还是握手被掐断。这里锁住三件事：
-//   1) 上游异常 → reason → 502 响应体（调用方拿得到 reason）；
-//   2) 响应体里不含原始错误文本（不把内部细节泄给请求方）；
-//   3) 令牌不对时代理不放行（不能变成任意本地转发器）。
+// Background: the proxy used to answer an upstream failure with only "Could not reach ChatGPT", leaving the caller unable to tell
+// whether DNS was down, the proxy port was not up, or the handshake was cut. This locks down three things:
+//   1) upstream exception → reason → 502 response body (the caller gets the reason);
+//   2) the response body does not contain the raw error text (internal details are not leaked to the requester);
+//   3) with a bad token the proxy does not let the request through (it must not become an arbitrary local forwarder).
 //
-// 用例必须可复现：上游失败用受控的 fetch 替身注入，而不是指望某台机器
-// 的 DNS 或代理恰好处于某种状态。
+// The cases must be reproducible: upstream failures are injected with a controlled fetch double
+// rather than hoping a machine's DNS or proxy happens to be in a particular state.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { startResponsesProxy } from '../src/proxy.js'
 
-// 本机地址一律直连：环境里的代理变量不能影响 127.0.0.1 的往返。
+// Local addresses always connect directly: proxy variables in the environment must not affect 127.0.0.1 round trips.
 process.env.NO_PROXY = '127.0.0.1,localhost'
 process.env.no_proxy = '127.0.0.1,localhost'
 
 const originalFetch = globalThis.fetch
 
-// 让上游请求抛出指定错误，其他请求照常走真实 fetch。
+// Make upstream requests throw the given error; other requests use the real fetch as usual.
 async function withUpstreamError(error, run) {
   globalThis.fetch = async function (input, init) {
     const target = typeof input === 'string' ? input : (input && input.url ? input.url : String(input))
@@ -35,7 +35,7 @@ async function withUpstreamError(error, run) {
 }
 
 async function callProxy(proxy, pathname, token) {
-  // proxy.baseUrl 已经带 /v1 前缀，这里再拼 /v1 会变成 /v1/v1。
+  // proxy.baseUrl already carries the /v1 prefix; adding /v1 here would produce /v1/v1.
   const res = await originalFetch(proxy.baseUrl + pathname, {
     method: pathname === '/responses' ? 'POST' : 'GET',
     headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
@@ -54,7 +54,7 @@ async function startProxy(options) {
   })
 }
 
-// ---------- 1. 上游拒绝连接：reason = refused ----------
+// ---------- 1. Upstream connection refused: reason = refused ----------
 await withUpstreamError(
   Object.assign(new TypeError('fetch failed'), {
     cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:7890'), { code: 'ECONNREFUSED' }),
@@ -74,7 +74,7 @@ await withUpstreamError(
   },
 )
 
-// ---------- 2. 上游域名解析失败：reason = dns ----------
+// ---------- 2. Upstream domain resolution failure: reason = dns ----------
 await withUpstreamError(
   Object.assign(new TypeError('fetch failed'), {
     cause: Object.assign(new Error('getaddrinfo ENOTFOUND api.openai.com'), { code: 'ENOTFOUND' }),
@@ -92,7 +92,7 @@ await withUpstreamError(
   },
 )
 
-// ---------- 3. 上游在加密握手完成前断开：reason = proxy-reset ----------
+// ---------- 3. Upstream disconnected before the crypto handshake completed: reason = proxy-reset ----------
 await withUpstreamError(
   Object.assign(new TypeError('fetch failed'), {
     cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }),
@@ -109,7 +109,7 @@ await withUpstreamError(
   },
 )
 
-// ---------- 4. 上游超时：reason = timeout ----------
+// ---------- 4. Upstream timeout: reason = timeout ----------
 await withUpstreamError(
   Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }),
   async function () {
@@ -124,7 +124,7 @@ await withUpstreamError(
   },
 )
 
-// ---------- 5. 上游正常响应：代理原样转发状态码与正文 ----------
+// ---------- 5. Upstream normal response: the proxy forwards status code and body as-is ----------
 await withUpstreamError(null, async function () {
   globalThis.fetch = async function () {
     return new Response(JSON.stringify({ object: 'list', data: [{ id: 'gpt-test' }] }), {
@@ -141,7 +141,7 @@ await withUpstreamError(null, async function () {
   }
 })
 
-// ---------- 6. 令牌不对：代理不放行（不能变成任意本地转发器）----------
+// ---------- 6. Bad token: the proxy does not let it through (it must not become an arbitrary local forwarder) ----------
 await withUpstreamError(null, async function () {
   globalThis.fetch = async function () {
     return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } })

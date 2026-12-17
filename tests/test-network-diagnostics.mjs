@@ -1,20 +1,20 @@
-// dsh-chatgpt-sub — 出站网络失败的分类与错误码映射
+// dsh-chatgpt-sub — classification of outbound network failures and error-code mapping
 //
-// 背景：宿主没有代理变量时，插件的裸 fetch 会直连 OpenAI，被区域策略拒绝或超时之后，
-// 以前只会留下一句「连不上网络」。这里锁住「失败 → reason → 错误码」的映射，
-// 并守住每个错误码在 13 种语言里都有文案、占位符一致。
+// Background: when the host has no proxy variables, the plugin's bare fetch connects directly to OpenAI; after a regional policy rejection or timeout,
+// it used to leave only "cannot reach the network". This locks down the "failure → reason → error code" mapping,
+// and guards that every error code has text in all 13 languages with consistent placeholders.
 import assert from 'node:assert/strict'
 import { LOCALES } from '../src/locales.js'
 import { classifyHttpFailure, classifyNetworkError } from '../src/network.js'
 
-// 错误码映射是宿主的职责（宿主是错误码与文案之间的契约方），所以从宿主取。
+// Error-code mapping is the host's responsibility (the host is the contract party between error codes and text), so take it from the host.
 const hostModule = await import('../src/host.js')
 const exchangeFailure = hostModule.exchangeFailure
 const modelsFailure = hostModule.modelsFailure
 const idTokenFailure = hostModule.idTokenFailure
 const refreshFailure = hostModule.refreshFailure
 
-// ---------- 1. 网络异常分类 ----------
+// ---------- 1. Network exception classification ----------
 assert.deepEqual(classifyNetworkError({ name: 'TimeoutError' }), { reason: 'timeout' })
 assert.deepEqual(classifyNetworkError({ name: 'AbortError', message: 'This operation was aborted' }), { reason: 'timeout' })
 assert.deepEqual(classifyNetworkError({ code: 'ENOTFOUND', message: 'getaddrinfo ENOTFOUND auth.openai.com' }), { reason: 'dns' })
@@ -26,7 +26,7 @@ assert.deepEqual(classifyNetworkError({ code: 'ECONNRESET' }), { reason: 'unreac
 assert.deepEqual(classifyNetworkError(null), { reason: 'unknown' })
 assert.deepEqual(classifyNetworkError(new Error('boom')), { reason: 'unknown' })
 
-// undici 的真实形状：顶层是 TypeError('fetch failed')，真码在 cause 上，可能不止一层。
+// The real undici shape: the top level is TypeError('fetch failed'), the real code is on cause, possibly more than one level deep.
 const undiciRefused = new TypeError('fetch failed')
 undiciRefused.cause = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:7890'), { code: 'ECONNREFUSED' })
 assert.deepEqual(classifyNetworkError(undiciRefused), { reason: 'refused' })
@@ -39,7 +39,7 @@ socketLayer.cause = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRE
 undiciDeepReset.cause = socketLayer
 assert.deepEqual(classifyNetworkError(undiciDeepReset), { reason: 'unreachable' })
 
-// 代理在 TLS 握手完成前把连接掐了：这跟「链路断了」不是一回事，多半是代理重启或切了节点。
+// The proxy cut the connection before the TLS handshake completed: this is not the same as "the link is down"; it is usually a proxy restart or node switch.
 const proxyReset = new TypeError('fetch failed')
 proxyReset.cause = Object.assign(
   new Error('Client network socket disconnected before secure TLS connection was established'),
@@ -50,14 +50,14 @@ assert.deepEqual(
   classifyNetworkError({ code: 'ECONNRESET', message: 'other side closed' }),
   { reason: 'proxy-reset' },
 )
-// undici 的 socket 层错误有时不带系统错误码，只在消息里说明对端关了连接。
+// undici socket-layer errors sometimes carry no system error code and only state in the message that the peer closed the connection.
 assert.deepEqual(
   classifyNetworkError({ code: 'UND_ERR_SOCKET', message: 'other side closed' }),
   { reason: 'proxy-reset' },
 )
 
-// 超时不只来自 AbortSignal：undici 自己的三档超时码与系统 ETIMEDOUT 也必须认得出，
-// 否则宿主没给信号时超时会掉进 unknown。真码同样可能藏在 cause 链里。
+// Timeouts do not only come from AbortSignal: undici's own three timeout codes and the system ETIMEDOUT must also be recognized,
+// otherwise a timeout falls into unknown when the host provided no signal. The real code can likewise hide in the cause chain.
 assert.deepEqual(classifyNetworkError({ code: 'ETIMEDOUT', message: 'connect ETIMEDOUT' }), { reason: 'timeout' })
 assert.deepEqual(classifyNetworkError({ code: 'UND_ERR_CONNECT_TIMEOUT' }), { reason: 'timeout' })
 assert.deepEqual(classifyNetworkError({ code: 'UND_ERR_HEADERS_TIMEOUT' }), { reason: 'timeout' })
@@ -66,8 +66,8 @@ const undiciConnectTimeout = new TypeError('fetch failed')
 undiciConnectTimeout.cause = Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' })
 assert.deepEqual(classifyNetworkError(undiciConnectTimeout), { reason: 'timeout' })
 
-// 证书校验失败：代理拦截 HTTPS 时自签 CA 不被信任是高频现场，必须单独成类，
-// 不能掉进 unknown。覆盖 Node 的典型证书码与 undici 的 cause 链形状。
+// Certificate verification failure: an untrusted self-signed CA when a proxy intercepts HTTPS is a common scenario and must be its own class,
+// not fall into unknown. Covers Node's typical certificate codes and undici's cause-chain shape.
 assert.deepEqual(classifyNetworkError({ code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' }), { reason: 'tls' })
 assert.deepEqual(classifyNetworkError({ code: 'CERT_HAS_EXPIRED' }), { reason: 'tls' })
 assert.deepEqual(classifyNetworkError({ code: 'ERR_TLS_CERT_ALTNAME_INVALID' }), { reason: 'tls' })
@@ -77,10 +77,10 @@ const undiciTls = new TypeError('fetch failed')
 undiciTls.cause = Object.assign(new Error('unable to verify the first certificate'), { code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' })
 assert.deepEqual(classifyNetworkError(undiciTls), { reason: 'tls' })
 
-// musl（Alpine）的解析失败码 EAI_NONAME 与 glibc 的 ENOTFOUND 同义。
+// musl (Alpine)'s resolution failure code EAI_NONAME means the same as glibc's ENOTFOUND.
 assert.deepEqual(classifyNetworkError({ code: 'EAI_NONAME', message: 'getaddrinfo EAI_NONAME auth.openai.com' }), { reason: 'dns' })
 
-// ---------- 2. HTTP 失败分类 ----------
+// ---------- 2. HTTP failure classification ----------
 assert.deepEqual(
   classifyHttpFailure(403, { error: { code: 'unsupported_country_region_territory' } }),
   { reason: 'region-blocked', status: 403 },
@@ -92,7 +92,7 @@ assert.deepEqual(
 assert.deepEqual(classifyHttpFailure(403, { error: { code: 'invalid_api_key' } }), { reason: 'http', status: 403 })
 assert.deepEqual(classifyHttpFailure(500, null), { reason: 'http', status: 500 })
 
-// ---------- 3. 错误码映射 ----------
+// ---------- 3. Error-code mapping ----------
 assert.deepEqual(exchangeFailure({ reason: 'region-blocked', status: 403 }), { code: 'oauth.exchange-region-blocked', params: null })
 assert.deepEqual(exchangeFailure({ reason: 'timeout' }), { code: 'oauth.exchange-timeout', params: null })
 assert.deepEqual(exchangeFailure({ reason: 'dns' }), { code: 'oauth.exchange-dns', params: null })
@@ -126,7 +126,7 @@ assert.deepEqual(idTokenFailure({ reason: 'tls' }), { code: 'oauth.id-token-tls'
 assert.deepEqual(idTokenFailure({ reason: 'unknown' }), { code: 'oauth.id-token-network', params: null })
 assert.deepEqual(idTokenFailure(null), { code: 'oauth.id-token-invalid', params: null })
 
-// 自动续期失败：网络原因分开命名；认不出来的原因返回 null，宿主退回通用失败。
+// Automatic refresh failure: network causes are named separately; an unrecognized cause returns null and the host falls back to the generic failure.
 assert.deepEqual(refreshFailure({ reason: 'timeout' }), { code: 'token.refresh-timeout', params: null })
 assert.deepEqual(refreshFailure({ reason: 'dns' }), { code: 'token.refresh-dns', params: null })
 assert.deepEqual(refreshFailure({ reason: 'refused' }), { code: 'token.refresh-refused', params: null })
@@ -137,7 +137,7 @@ assert.deepEqual(refreshFailure({ reason: 'http', status: 503 }), { code: 'token
 assert.equal(refreshFailure({ reason: 'unknown' }), null)
 assert.equal(refreshFailure(null), null)
 
-// ---------- 4. 每个错误码在 13 种语言里都有文案 ----------
+// ---------- 4. Every error code has text in all 13 languages ----------
 const reasons = ['region-blocked', 'timeout', 'dns', 'refused', 'unreachable', 'proxy-reset', 'tls', 'http', 'unknown']
 const codes = []
 for (const reason of reasons) codes.push(exchangeFailure({ reason, status: 500 }).code)
@@ -158,7 +158,7 @@ for (const [language, dictionary] of Object.entries(LOCALES)) {
 }
 assert.ok(codes.length >= 12, 'the mapping must cover every failure reason')
 
-// ---------- 5. 协议层把网络失败带出来 ----------
+// ---------- 5. The protocol layer surfaces network failures ----------
 const { exchangeAuthorizationCode } = await import('../src/siwc.js')
 const originalFetch = globalThis.fetch
 const request = { clientId: 'oaiapp_test', code: 'synthetic-code', verifier: 'v', redirectUri: 'http://127.0.0.1:1/auth/callback' }
@@ -182,7 +182,7 @@ try {
   assert.equal(blocked.ok, false)
   assert.deepEqual(blocked.failure, { reason: 'region-blocked', status: 403 })
 
-  // undici 形状的连接被拒：顶层 TypeError，真码在 cause 上（代理端口没起的典型现场）。
+  // undici-shaped connection refused: top-level TypeError, real code on cause (typical when the proxy port is not up).
   globalThis.fetch = async function () {
     const error = new TypeError('fetch failed')
     error.cause = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:7890'), { code: 'ECONNREFUSED' })

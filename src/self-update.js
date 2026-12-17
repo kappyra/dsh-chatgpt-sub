@@ -7,11 +7,11 @@ import { gunzipSync } from 'node:zlib'
 import { describeInstallOwner } from './install-owner.js'
 import { PACKAGE_NAME, UPDATE_REGISTRY_ORIGIN, compareSemver, parseSemver } from './version.js'
 import { redactValue } from './redact.js'
-// 下游（测试）从本模块取版本 API：名字不变，转交 version.js（唯一的定义处）。
+// Downstream (tests) take the version API from this module: the names stay the same, forwarded to version.js (the single definition site).
 export { PACKAGE_NAME, compareSemver, parseSemver }
 
-// 允许被自更新替换的路径：正好是 package.json 的 files 字段声明的分发内容。
-// 白名单而非黑名单——新增一种分发内容时必须显式加进来，不允许"顺手"写到别处。
+// Paths the self-update is allowed to replace: exactly the distribution content declared by the files field of package.json.
+// A whitelist, not a blacklist -- a new kind of distribution content must be added explicitly; writing "somewhere else on the side" is not allowed.
 const PAYLOAD_ROOTS = ['lib/', 'locale/', 'docs/']
 const PAYLOAD_FILES = ['package.json', 'cordis.patch.yml', 'LICENSE', 'README.md', 'README.zh-CN.md']
 
@@ -20,8 +20,8 @@ export function isAllowedPayloadPath(relative) {
   return PAYLOAD_FILES.includes(relative) || PAYLOAD_ROOTS.some((root) => relative.startsWith(root))
 }
 
-// 把相对路径安全地接到基准目录下：拒绝绝对路径、盘符、空段、'.'、'..' 与 NUL，
-// 并再断言解析结果确实在基准目录内（双保险，防规范化边界情况）。
+// Safely join a relative path under a base directory: reject absolute paths, drive letters, empty segments, '.', '..' and NUL,
+// then assert again that the resolved result really is inside the base directory (belt and braces, guarding against normalisation edge cases).
 export function resolveSafePath(baseDir, relative) {
   if (typeof relative !== 'string' || relative.length === 0) return null
   const normalized = relative.split('\\').join('/')
@@ -32,16 +32,16 @@ export function resolveSafePath(baseDir, relative) {
   if (parts.some((part) => part === '' || part === '.' || part === '..')) return null
   const base = resolve(baseDir)
   const full = resolve(base, normalized)
-  // 基准目录自身以分隔符结尾时（最典型的是根目录 '/'）不能直接拼 sep，否则 '//x' 永远匹配不上，
-  // 合法路径会被误判成逃逸 —— 2026-09-25 由 tests/test-self-update.mjs 首次跑到该分支时抓出。
+  // When the base directory itself ends with a separator (most typically the root directory '/'), sep cannot be appended directly, otherwise '//x' never matches
+  // and a legitimate path is misjudged as an escape -- caught on 2026-09-25 when tests/test-self-update.mjs first reached this branch.
   const boundary = base.endsWith(sep) ? base : base + sep
   if (full !== base && !full.startsWith(boundary)) return null
   return full
 }
 
-// 词法路径在包目录内还不够：若已有的中间目录是符号链接，`lib/x.js` 仍可能写到包外。
-// 自更新只支持实体目录安装；遇到链接不猜其目标，直接拒绝整次更新。叶子文件本身是链接时
-// rename 会替换链接而不会跟随它，因此只检查目录链即可。
+// A lexical path inside the package directory is not enough: if an existing intermediate directory is a symbolic link, `lib/x.js` can still be written outside the package.
+// Self-update supports real-directory installations only; when a link is found its target is not guessed, and the whole update is refused. When the leaf file itself is a link,
+// rename replaces the link instead of following it, so checking only the directory chain is sufficient.
 function resolveSafePayloadTarget(baseDir, relative) {
   const full = resolveSafePath(baseDir, relative)
   if (!full || !isAllowedPayloadPath(relative)) return null
@@ -61,13 +61,13 @@ function resolveSafePayloadTarget(baseDir, relative) {
   return full
 }
 
-// 失败原因归一（2026-09-25 第三轮加入）：state.lastError 原来直接存技术报错（如
-// "unexpected end of file"），界面只能把它原样甩给用户 —— 用户看到一行英文报错，既不懂也不知道
-// 自己有没有风险。这里把报错映射成稳定代号，由界面翻译成人话；原始报错仍写进 update-log.jsonl
-// 供排查（见 runOnce 的 catch）。
-// 映射同时认「代号」与「原始报错」，因此历史 state 文件里存的老值也能被正确翻译。
-// 顺序即优先级：更具体的模式必须排在更宽的模式前面，否则会被宽模式抢先命中
-// （「download failed: too large」曾被 download-failed 抢走，2026-09-25 由新增的归一单测抓出）。
+// Normalising failure reasons (added in the third round on 2026-09-25): state.lastError used to hold the raw technical error (e.g.
+// "unexpected end of file"), and the UI could only dump it at the user as-is -- the user saw a line of English error text, neither understanding it
+// nor knowing whether they were at risk. Here errors are mapped to stable codes that the UI turns into plain language; the raw error is still written to update-log.jsonl
+// for diagnosis (see the catch in runOnce).
+// The mapping recognizes both "codes" and "raw errors", so old values stored in historical state files are translated correctly too.
+// Order is priority: a more specific pattern must come before a broader one, otherwise the broad one matches first
+// ("download failed: too large" was once taken by download-failed; caught on 2026-09-25 by the new normalisation unit test).
 const UPDATE_ERROR_PATTERNS = [
   ['incomplete-download', /unexpected end of file|invalid tar|incorrect header check|invalid distance|invalid checksum|too short|not in gzip/i],
   ['integrity-mismatch', /integrity mismatch/i],
@@ -89,18 +89,18 @@ export function describeUpdateError(value) {
   return 'unknown'
 }
 
-// 重启方向三分类（2026-10-13，与 dsh-bottom-info-bar 同步）：'update' = 磁盘已是新版；
-// 'rollback' = 用户点过「回滚到上一版」、重启后版本会退回去；'downgrade' = 磁盘比运行中版本旧，
-// 但引擎里没有这个用户的回滚记录 —— 也就是说磁盘是被插件之外的什么东西换成旧版的
-// （典型：DSH 自己的插件安装把包重装成旧版本，或手动装了旧包）。
+// Three-way classification of the restart direction (2026-10-13, kept in sync with dsh-bottom-info-bar): 'update' = the disk already has the new version;
+// 'rollback' = the user clicked "roll back to the previous version" and the version will go back after restart; 'downgrade' = the disk is older than the running version,
+// but the engine has no rollback record for this user -- i.e. the disk was swapped to an older version by something outside the plugin
+// (typically: DSH's own plugin installation reinstalled the package as an older version, or an old package was installed manually).
 //
-// 为什么必须分开：三种情况的共同点只有「重启才生效」，「是谁把版本动成这样的」完全不同。原来 host 只
-// 用「磁盘版本 < 运行中版本」就断定「用户回滚过」，于是从没点过回滚的用户会看到「已回滚到上一版 X。」
-// 而事实行的「运行中版本」还停在新版 —— 界面自己在说两套话。
+// Why they must be separated: the only thing the three have in common is "takes effect after restart"; "who moved the version this way" is completely different. The host used to
+// conclude "the user rolled back" from "disk version < running version" alone, so a user who had never clicked rollback saw "Rolled back to the previous version X."
+// while the fact row's "running version" still showed the new one -- the UI contradicting itself.
 //
-// 判据用 holdVersion：rollback() 会把「被回滚掉的那个版本」写进它。重启进新版之后再回滚时，
-// holdVersion 正好等于运行中版本，这是「这次重启会把版本退回去，而且是用户自己点的」的唯一凭据。
-// 拿不到这个凭据就只能中性陈述（磁盘上的版本比运行中的旧），绝不替用户编一个他没做过的动作。
+// The criterion is holdVersion: rollback() writes "the version that was rolled back" into it. When rolling back after restarting into the new version,
+// holdVersion equals the running version exactly, and that is the only proof that "this restart will move the version back, and the user did it themselves".
+// Without that proof we can only state it neutrally (the version on disk is older than the running one), and never invent an action for the user that they did not take.
 export function classifyRestart(payload) {
   const disk = payload && payload.diskVersion
   const running = payload && payload.runningVersion
@@ -112,11 +112,11 @@ export function classifyRestart(payload) {
   return proven ? 'rollback' : 'downgrade'
 }
 
-// parseSemver / compareSemver 见 version.js（唯一的定义处，本模块顶部转交）。
+// parseSemver / compareSemver are in version.js (the single definition site, forwarded at the top of this module).
 
-// ---------- tar 解析 ----------
-// npm 的 tarball 是 gzip + ustar（长路径用 pax 扩展头）。只为解包自己的包服务，
-// 因此只认常规文件与目录，忽略符号链接等其余类型（我们的分发内容里没有）。
+// ---------- tar parsing ----------
+// npm's tarball is gzip + ustar (long paths use pax extended headers). This exists only to unpack our own package,
+// so it accepts only regular files and directories and ignores symlinks and the other types (our distribution content has none).
 
 function readTarText(header, start, length) {
   const slice = header.subarray(start, start + length)
@@ -125,7 +125,7 @@ function readTarText(header, start, length) {
   return slice.subarray(0, end).toString('utf8')
 }
 
-// pax 扩展头的内容是若干条 "总长度 key=value\n" 记录；我们只关心 path。
+// The content of a pax extended header is a series of "total-length key=value\n" records; we only care about path.
 function readPaxPath(chunk) {
   const text = chunk.toString('utf8')
   let cursor = 0
@@ -149,7 +149,7 @@ export function parseTar(buffer) {
   let paxPath = null
   while (offset + 512 <= buffer.length) {
     const header = buffer.subarray(offset, offset + 512)
-    // 连续的全零块表示归档结束
+    // Consecutive all-zero blocks mark the end of the archive
     let allZero = true
     for (let i = 0; i < header.length; i++) {
       if (header[i] !== 0) { allZero = false; break }
@@ -179,7 +179,7 @@ export function parseTar(buffer) {
   return entries
 }
 
-// gzip 解开后只取 package/ 前缀下的条目，并剥掉该前缀。tarball 里其它前缀（不存在）一律忽略。
+// After gunzip, take only entries under the package/ prefix and strip that prefix. Any other prefix in the tarball (there are none) is ignored.
 export function extractPackageFiles(tarballBuffer) {
   const entries = parseTar(gunzipSync(tarballBuffer))
   const files = []
@@ -193,8 +193,8 @@ export function extractPackageFiles(tarballBuffer) {
   return files
 }
 
-// 校验：完整性（registry 给的 sha512）→ 包身份（name / version）→ 路径白名单。
-// 任一条不过就抛出，调用方据此放弃整次更新（绝不落盘）。
+// Verification: integrity (the sha512 from the registry) → package identity (name / version) → path whitelist.
+// Any failing check throws, and the caller gives up the whole update accordingly (nothing is ever written to disk).
 export function verifyPayload(files, options) {
   const { integrity, version } = options || {}
   if (!Array.isArray(files)) throw new Error('payload files are invalid')
@@ -218,7 +218,7 @@ export function verifyPayload(files, options) {
   if (parseSemver(manifest.version) === null) throw new Error('payload version is not semver: ' + String(manifest.version))
   if (typeof integrity === 'string' && integrity.length > 0) {
     const [algorithm, expected] = integrity.split('-')
-    // 给了校验值就必须验得动：算法不是 sha512 一律拒绝，绝不「看不懂就跳过校验」。
+    // When a checksum is supplied it must be verifiable: any algorithm other than sha512 is rejected; never "skip verification because we do not understand it".
     if (algorithm !== 'sha512' || !expected) throw new Error('payload integrity uses an unsupported algorithm: ' + String(algorithm))
     const digest = createHash('sha512').update(options.tarball).digest('base64')
     if (digest !== expected) throw new Error('payload integrity mismatch')
@@ -230,9 +230,9 @@ export function verifyPayload(files, options) {
   return manifest
 }
 
-// ---------- 落盘 ----------
-// 备份 + 替换 + 回滚。替换以「单文件原子写（临时文件 + rename）」进行；整批不是原子的，
-// 所以失败时必须回滚到备份状态：先删掉本次新增的文件，再把备份里的文件覆盖回去。
+// ---------- writing to disk ----------
+// Backup + replace + rollback. Replacement is an atomic write per file (temp file + rename); the batch as a whole is not atomic,
+// so on failure it must roll back to the backup state: first delete the files added by this run, then copy the backed-up files back.
 function listPayloadFiles(baseDir) {
   const found = []
   const walk = (dir, prefix) => {
@@ -242,12 +242,12 @@ function listPayloadFiles(baseDir) {
       const full = join(dir, name)
       const relative = prefix ? prefix + '/' + name : name
       let info
-      // 不跟随符号链接：备份阶段绝不能因为一个异常链接而读取包目录以外的文件。
+      // Do not follow symlinks: the backup stage must never read files outside the package directory because of an anomalous link.
       try { info = lstatSync(full) } catch { continue }
       if (info.isSymbolicLink()) continue
       if (info.isDirectory()) walk(full, relative)
-      // .update-tmp 是替换中途的临时文件：上次替换崩溃留下的残片不是包内容，
-      // 收进备份后还会被回滚当成正式文件「恢复」进包目录，必须跳过。
+      // .update-tmp is the temporary file of a replacement in progress: a fragment left by a crashed replacement is not package content,
+      // and once backed up it would be "restored" into the package directory by rollback as a real file, so it must be skipped.
       else if (!name.endsWith('.update-tmp') && isAllowedPayloadPath(relative)) found.push(relative)
     }
   }
@@ -259,7 +259,7 @@ export function applyPayload(files, context) {
   const { packageDir, backupDir, log } = context || {}
   if (!packageDir || !backupDir) throw new Error('applyPayload needs packageDir and backupDir')
   if (!Array.isArray(files)) throw new Error('applyPayload needs files')
-  // 先完整预检，避免一个后置的异常路径导致前面的合法文件已经被替换。
+  // Pre-check everything first, so a failing path late in the list does not leave earlier valid files already replaced.
   const targets = files.map((file) => {
     const path = file && file.path
     const target = resolveSafePayloadTarget(packageDir, path)
@@ -267,7 +267,7 @@ export function applyPayload(files, context) {
     return { file, target }
   })
   const before = listPayloadFiles(packageDir)
-  // 备份当前内容（含目录结构），用于失败回滚
+  // Back up the current content (including the directory structure) for rollback on failure
   rmSync(backupDir, { recursive: true, force: true })
   mkdirSync(backupDir, { recursive: true })
   const backedUp = []
@@ -293,11 +293,11 @@ export function applyPayload(files, context) {
       written.push(file.path)
     }
   } catch (error) {
-    // rename 失败时，正在写的那份临时文件不在回滚清单（written）里：
-    // 留下来会被下次备份当成正式文件收走，先逐个清掉（已 rename 成功的
-    // 自然不存在，force 删除是空操作）。
+    // When rename fails, the temp file being written is not in the rollback list (written):
+    // if left behind it would be taken as a real file by the next backup, so remove them one by one first (the ones
+    // whose rename succeeded no longer exist, and a force delete is a no-op).
     for (const entry of targets) {
-      try { rmSync(entry.target + '.update-tmp', { force: true }) } catch { /* 清理失败不掩盖原始错误 */ }
+      try { rmSync(entry.target + '.update-tmp', { force: true }) } catch { /* a cleanup failure must not mask the original error */ }
     }
     rollbackPayload({ packageDir, backupDir, before: backedUp, written })
     restoredFiles()
@@ -333,8 +333,8 @@ export function rollbackPayload(context) {
   return { restored, removed }
 }
 
-// 读响应声明的内容长度：fetch 的 Headers 与测试替身的普通对象两种形状都认。
-// 认不出（没声明、值非法）返回 null，调用方退回「读完再查」的原有兜底。
+// Read the content length declared by the response: both shapes are accepted, fetch's Headers and a test double's plain object.
+// If it cannot be determined (not declared, invalid value) return null, and the caller falls back to the existing "check after reading" safeguard.
 function declaredContentLength(headers) {
   if (!headers) return null
   let raw = null
@@ -347,8 +347,8 @@ function declaredContentLength(headers) {
   return Number.isFinite(value) && value >= 0 ? value : null
 }
 
-// ---------- 引擎 ----------
-// 依赖全部由外部注入，便于单测：不注入就走真实实现（fetch / 真实目录 / 真实时钟）。
+// ---------- engine ----------
+// All dependencies are injected from outside for easy unit testing: when not injected, the real implementations are used (fetch / real directories / real clock).
 export function createSelfUpdater(options) {
   const config = options || {}
   const packageDir = config.packageDir
@@ -364,17 +364,17 @@ export function createSelfUpdater(options) {
   const timeoutMs = Number.isFinite(config.timeoutMs) ? config.timeoutMs : 60000
   const maxBytes = Number.isFinite(config.maxBytes) ? config.maxBytes : 8 * 1024 * 1024
   const autoInstallAllowed = typeof config.autoInstallAllowed === 'function' ? config.autoInstallAllowed : () => true
-  // 谁在管这个包的版本：spec 钉死来源/精确版本/tag 时（profile 的 git+ 依赖、精确 pin 等），
-  // 包管理器每次 install 都会把自更新的结果撤销，反复覆盖还会让 import 读到不完整的包目录。
+  // Who manages this package's version: when the spec pins the source/exact version/tag (a profile's git+ dependency, an exact pin, etc.),
+  // the package manager undoes the self-update on every install, and repeated overwrites can also make import read an incomplete package directory.
   const installOwner = config.installOwner && typeof config.installOwner === 'object'
     ? config.installOwner
     : describeInstallOwner(packageDir, PACKAGE_NAME)
 
-  // holdVersion：用户回滚过的版本。回滚是「新版有问题」时的逃生门，若重启后 8 秒的自动检查又把它
-  // 装回来，等于逃生门自己会关上。因此回滚后只暂缓「正好等于该版本」的更新，更高版本照常进行。
+  // holdVersion: the version the user rolled back from. Rollback is the escape hatch when "the new version is broken"; if the automatic check 8 seconds after restart
+  // installed it again, the escape hatch would close itself. So after a rollback only updates "exactly equal to that version" are held back; higher versions proceed as usual.
   let state = { autoUpdate: true, pendingVersion: null, holdVersion: null, updatedAt: null, lastError: null, lastCheckAt: null }
-  // 并发去重按动作分槽：检查是纯读、安装是写，两者语义不同，不能共用一个在途 promise ——
-  // 共用会让「检查在跑时来的安装请求」变成什么都不做的空转（拿到的是检查的结果）。
+  // Concurrent deduplication is split by action: a check is a pure read and an install is a write; their semantics differ, so they must not share one in-flight promise --
+  // sharing would turn "an install request arriving while a check is running" into a no-op spin (it would receive the check's result).
   const inFlight = { check: null, install: null }
 
   function loadState() {
@@ -390,7 +390,7 @@ export function createSelfUpdater(options) {
           lastCheckAt: typeof parsed.lastCheckAt === 'number' ? parsed.lastCheckAt : null,
         }
       }
-    } catch { /* 首次运行或文件损坏：用默认值 */ }
+    } catch { /* first run or corrupt file: use the defaults */ }
     return state
   }
 
@@ -443,12 +443,12 @@ export function createSelfUpdater(options) {
       if (!response.ok) return null
       const body = await response.json()
       if (!body || typeof body.version !== 'string') return null
-      // 纵深防御：版本号会被拼进下载地址、写进状态文件、并参与版本比对，只接受规范 x.y.z。
+      // Defence in depth: the version number is interpolated into the download URL, written into the state file and used in version comparisons; accept only canonical x.y.z.
       if (parseSemver(body.version) === null) return null
       const integrity = body.dist && typeof body.dist.integrity === 'string' ? body.dist.integrity : null
-      // 拿不到校验值就不更新：宁可停在当前版本，也不去装一个无法验证的包 ——
-      // 本模块会替换自己的全部文件，校验链上不允许有"静默跳过"的分支。
-      // npm 对已发布版本始终提供 dist.integrity，缺失只可能是应答被动了手脚。
+      // No checksum, no update: better to stay on the current version than install a package that cannot be verified --
+      // this module replaces all of its own files, and the verification chain must not have a "silently skip" branch.
+      // npm always provides dist.integrity for published versions; a missing one can only mean the response was tampered with.
       if (!integrity) return null
       return { version: body.version, integrity }
     } catch {
@@ -465,8 +465,8 @@ export function createSelfUpdater(options) {
       const url = UPDATE_REGISTRY_ORIGIN + '/' + PACKAGE_NAME + '/-/' + PACKAGE_NAME + '-' + version + '.tgz'
       const response = await fetchImpl(url, { headers: { accept: 'application/octet-stream' }, signal: controller.signal })
       if (!response.ok) throw new Error('download failed: http ' + response.status)
-      // 先看声明长度：已经超限就直接拒绝，不把异常大响应整包读进内存再查。
-      // 没声明或声明不可信时，读完后的实测检查仍然在下面兜底。
+      // Check the declared length first: if it is already over the limit, refuse right away instead of reading an abnormally large response fully into memory and checking afterwards.
+      // When it is not declared, or the declaration is untrustworthy, the measured check after reading still acts as the safeguard below.
       const declared = declaredContentLength(response.headers)
       if (declared !== null && declared > maxBytes) throw new Error('download failed: too large (' + declared + ' bytes)')
       const buffer = Buffer.from(await response.arrayBuffer())
@@ -478,12 +478,12 @@ export function createSelfUpdater(options) {
     }
   }
 
-  // 备份目录只保留最近若干份，避免长期堆积占用户空间。
-  // 目录以版本号命名，排序必须按语义版本：字典序里 '0.9.0' 排在 '0.10.0'
-  // 后面，按字典序删会删掉较新的、留着最旧的，甚至删掉刚建的那一份
-  // （回滚时报 no-backup，逃生门失效）。
-  // 两份无条件保护：刚建的这一份、state.pendingVersion 指向的那份
-  // （回滚靠它定位目录），哪怕因此暂时超过 keepBackups 也不删。
+  // Keep only the most recent backups in the backup directory, so they do not pile up and eat the user's space.
+  // Directories are named after versions, so sorting must follow semantic versions: lexicographically '0.9.0' sorts
+  // after '0.10.0', and deleting in lexicographic order would delete the newer ones, keep the oldest, or even delete the one just created
+  // (rollback then reports no-backup and the escape hatch stops working).
+  // Two are protected unconditionally: the one just created, and the one state.pendingVersion points at
+  // (rollback relies on it to locate the directory), even if that temporarily exceeds keepBackups.
   function pruneBackups(justCreated) {
     try {
       const protectedNames = new Set(
@@ -502,14 +502,14 @@ export function createSelfUpdater(options) {
         rmSync(join(backupRoot, name), { recursive: true, force: true })
         removable--
       }
-    } catch { /* 目录不存在即无需清理 */ }
+    } catch { /* a missing directory means there is nothing to clean */ }
   }
 
   async function performUpdate(target, manual) {
     const tarball = await downloadTarball(target.version)
     const files = extractPackageFiles(tarball)
     verifyPayload(files, { integrity: target.integrity, version: target.version, tarball })
-    // 用户打开设置页后，即使启动时的自动下载已经开始，也不得在当前页面替换插件文件。
+    // Once the user has opened the settings page, plugin files must not be replaced on the current page even if the automatic download started at launch.
     if (!manual && !autoInstallAllowed()) return false
     const result = applyPayload(files, { packageDir, backupDir: join(backupRoot, target.version), log })
     pruneBackups(target.version)
@@ -519,11 +519,11 @@ export function createSelfUpdater(options) {
   async function runOnce(options) {
     const manual = !!(options && options.manual)
     const force = !!(options && options.force)
-    // 2026-09-26：「看一眼」与「装上去」必须是两个动作。
-    // 用户点「检查更新」只是想确认有没有新版，而本引擎从前的 runOnce 只有一条路 —— 检查、下载、
-    // 替换一气做完，于是「检查更新」按钮等于「立即安装」（用户原话：「点了一下就直接装好了」）。
-    // mode:'check' 在确认远端确实更高之后立刻返回：不下载、不替换、不碰备份、不记 lastError
-    // （除非这次检查本身失败），因此它对磁盘是纯读的。
+    // 2026-09-26: "take a look" and "install it" must be two actions.
+    // The user clicking "check for updates" only wants to know whether a new version exists, but this engine's old runOnce had a single path -- check, download,
+    // replace all in one go -- so the "check for updates" button was effectively "install now" (the user's words: "it installed as soon as I clicked").
+    // mode:'check' returns immediately after confirming the remote version really is higher: no download, no replace, no touching backups, no lastError recorded
+    // (unless the check itself fails), so it is purely read-only with respect to the disk.
     const checkOnly = !!(options && options.mode === 'check')
     const latest = await fetchLatestRelease()
     state.lastCheckAt = now()
@@ -533,45 +533,45 @@ export function createSelfUpdater(options) {
       appendLog({ event: 'check-failed' })
       return Object.assign({}, state, { latest: null })
     }
-    // 只升不降：等于或低于运行中版本一律不动
+    // Upgrades only, never downgrades: equal to or lower than the running version is left alone
     if (compareSemver(latest.version, runningVersion) <= 0) {
-      // 这里绝不抹掉 pendingVersion。它同时承担两个身份：① 「刚替换到磁盘的版本」；
-      // ② 回滚时定位备份目录的唯一线索。升级成功→用户重启→运行版本追平 latest，重启后
-      // 8 秒的这次检查就会走到本分支；若在此清空，用户「新版有问题想回滚」时逃生门已被焊死
-      // （rollback() 会返回 nothing-to-roll-back）。「待重启」由 UI 用 diskVersion 与 runningVersion
-      // 是否相等判定，不依赖本字段被清空 —— 2026-09-25 由 tests/test-self-update.mjs 抓出。
+      // Never clear pendingVersion here. It carries two identities at once: ① "the version just replaced on disk";
+      // ② the only clue for locating the backup directory on rollback. Upgrade succeeded → user restarts → running version catches up with latest, and this check
+      // 8 seconds after restart reaches this branch; clearing it here would weld the escape hatch shut when the user wants to roll back a broken new version
+      // (rollback() would return nothing-to-roll-back). "Pending restart" is determined by the UI from whether diskVersion equals runningVersion,
+      // not from this field being cleared -- caught on 2026-09-25 by tests/test-self-update.mjs.
       state.lastError = null
       saveState()
       return Object.assign({}, state, { latest: latest.version })
     }
     if (checkOnly) {
-      // 到这里已经证明「远端确实比在跑的版本高」，检查的使命就结束了。
-      // 上一次检查的失败记录在这里清掉（网络恢复了）；更新失败的记录必须留着 ——
-      // 「上次更新失败」是界面上的逃生门依据，不能被一次顺利的检查顺手抹掉。
+      // By now it is proven that "the remote version really is higher than the running one", so the check has done its job.
+      // The previous check's failure record is cleared here (the network is back); an update failure record must stay --
+      // "the last update failed" is the basis for the escape hatch in the UI and must not be casually wiped by a successful check.
       if (state.lastError && describeUpdateError(state.lastError) === 'check-failed') state.lastError = null
       saveState()
       return Object.assign({}, state, { latest: latest.version, checkedOnly: true })
     }
-    // 版本归属不在自己手上时到此为止：只报告「有新版」，不下载、不替换。
-    // 这里**不能**只看 autoUpdate 开关 —— 关掉开关的人同样会把磁盘钉在旧版上，
-    // 关键差别是「包管理器会不会还原」，那由 profile 的 spec 决定。
+    // Stop here when the version does not belong to us: only report "a new version exists", do not download, do not replace.
+    // This **must not** look only at the autoUpdate switch -- people who turn it off also pin the disk to the old version;
+    // the key difference is "will the package manager restore it", and that is decided by the profile's spec.
     if (!installOwner.selfUpdateAllowed) {
       state.lastError = null
       saveState()
       appendLog({ event: 'skipped', version: latest.version, reason: 'managed-by-package-manager', owner: installOwner.reason || null })
       return Object.assign({}, state, { latest: latest.version, skipped: 'managed-by-package-manager' })
     }
-    // 用户回滚过的版本不再装回来（自动与手动都跳过）；更高版本照常。force 是「我就要这个版本」的
-    // 显式表达（设置页的「允许更新到 X」按钮），只有它能把暂缓解除。
+    // A version the user rolled back from is not installed again (both automatic and manual skip it); higher versions proceed as usual. force is the
+    // explicit way of saying "I want exactly this version" (the "allow update to X" button on the settings page), and only it can lift the hold.
     if (state.holdVersion && latest.version === state.holdVersion && !force) {
       saveState()
       return Object.assign({}, state, { latest: latest.version, skipped: 'held' })
     }
     if (diskVersion() === latest.version) {
-      // 磁盘已是新版：等用户重启，别重复下载。
-      // 这里**不能**再挂 `&& !manual`：手动点「检查更新」只表示「用户在自动关掉时授权下载」，
-      // 不是「绕过防重」—— 原来那样写会让手动方式下连点几次就重复下载、重复替换、多留几份备份
-      // （2026-09-25 第三轮用户问「更新到底实现没有」时顺手查出来的）。
+      // Disk already has the new version: wait for the user to restart, do not download again.
+      // `&& !manual` **must not** be added here: clicking "check for updates" manually only means "the user authorises a download while automatic is off",
+      // not "bypass duplicate prevention" -- the old form made repeated clicks in manual mode download repeatedly, replace repeatedly and leave extra backups
+      // (found on the side on 2026-09-25, third round, when the user asked "is the update actually implemented").
       state.pendingVersion = latest.version
       state.lastError = null
       saveState()
@@ -591,14 +591,14 @@ export function createSelfUpdater(options) {
         return Object.assign({}, state, { latest: latest.version, skipped: 'page-visited' })
       }
       state.pendingVersion = latest.version
-      // 装上了一个「不等于暂缓版本」的新版：暂缓自动解除（回滚过的那个旧版本已被越过）
+      // A new version "not equal to the held version" was installed: the hold lifts automatically (the rolled-back old version has been surpassed)
       state.holdVersion = null
       state.updatedAt = now()
       state.lastError = null
       saveState()
       appendLog({ event: 'updated', version: latest.version })
     } catch (error) {
-      // 状态里只存代号（界面据此翻译成人话），原始报错写进日志供排查。
+      // Only the code is stored in the state (the UI translates it into plain language); the raw error goes into the log for diagnosis.
       const raw = error && error.message ? error.message : 'update-failed'
       state.lastError = describeUpdateError(raw)
       saveState()
@@ -614,25 +614,25 @@ export function createSelfUpdater(options) {
         runningVersion,
         diskVersion: diskVersion(),
         updated: state.pendingVersion !== null && state.pendingVersion !== runningVersion,
-        // 界面据此解释「为什么自动更新不动」。
+        // The UI uses this to explain "why automatic update is not doing anything".
         installOwner: {
           owner: installOwner.owner,
           reason: installOwner.reason || null,
           spec: installOwner.spec || null,
           selfUpdateAllowed: installOwner.selfUpdateAllowed !== false,
         },
-        // 失败原因额外给出代号：界面据此翻译成人话。历史 state 文件里存的是原始报错，
-        // 由 describeUpdateError 现场归一，因此老数据同样能显示成人话。
+        // The failure reason is additionally given as a code: the UI translates it into plain language. Historical state files store the raw error,
+        // which describeUpdateError normalises on the spot, so old data displays as plain language too.
         lastErrorKind: state.lastError ? describeUpdateError(state.lastError) : null,
       })
     },
-    // 检查与安装共用一条流水线（runOnce 内部按 mode 分支），各自去重：
-    //   run()               → 安装（全自动模式的启动流程；有新版就装）
-    //   run({ mode: 'check' }) → 只检查（用户点「检查更新」；对磁盘纯读）
-    //   run({ manual: true })  → 安装（用户点「更新到 X」；自动方式关掉时的显式授权）
+    // Check and install share one pipeline (runOnce branches on mode internally), each with its own deduplication:
+    //   run()               → install (startup flow of fully automatic mode; installs when a new version exists)
+    //   run({ mode: 'check' }) → check only (user clicks "check for updates"; pure read of the disk)
+    //   run({ manual: true })  → install (user clicks "update to X"; explicit authorisation when automatic is off)
     run(options) {
       const slot = options && options.mode === 'check' ? 'check' : 'install'
-      // 启动自动更新在途时，用户确认的手动安装必须随后真正执行，不能复用自动任务的跳过结果。
+      // While a startup automatic update is in flight, a manual install confirmed by the user must still actually run afterwards; it must not reuse the automatic task's skip result.
       if (slot === 'install' && options && options.manual && inFlight.install) {
         return inFlight.install.then(() => this.run(options))
       }
@@ -646,19 +646,19 @@ export function createSelfUpdater(options) {
       saveState()
       return this.getState()
     },
-    // 回滚：把最近一次成功更新的备份恢复回去（供新版启动异常时人工兜底）。
-    // 同时把被回滚掉的版本记入 holdVersion —— 否则重启后 8 秒的自动检查会把它装回来，
-    // 逃生门等于白开。解除方式是设置页的「允许更新到 X」（runUpdateCheck 带 force）。
+    // Rollback: restore the backup of the most recent successful update (a manual safety net when a new version fails to start).
+    // Also record the rolled-back version in holdVersion -- otherwise the automatic check 8 seconds after restart would install it again,
+    // and the escape hatch would be pointless. It is lifted via "allow update to X" on the settings page (runUpdateCheck with force).
     rollback() {
       const target = state.pendingVersion
       if (!target) return { restored: false, reason: 'nothing-to-roll-back' }
-      // 安装在途时不许回滚：在途安装收尾时会把新版再盖回去并改状态，
-      // 先滚后装等于回滚被静默撤销，用户还以为已经退回去了。
+      // No rollback while an install is in flight: when it finishes it would overwrite with the new version again and change the state,
+      // so rolling back first and then installing amounts to silently undoing the rollback, while the user believes they are back on the old version.
       if (inFlight.install) return { restored: false, reason: 'update-in-flight' }
       const backupDir = join(backupRoot, target)
       if (!existsSync(backupDir)) return { restored: false, reason: 'no-backup' }
-      // 磁盘上的版本必须正是待回滚的那个版本：被插件之外的东西换过
-      // （DSH 重装、手动装了别的包）时备份与磁盘对不上号，照滚只会更乱。
+      // The version on disk must be exactly the one to roll back: if something outside the plugin changed it
+      // (DSH reinstall, another package installed manually), the backup and the disk do not correspond, and rolling back blindly only makes it worse.
       if (diskVersion() !== target) return { restored: false, reason: 'version-changed' }
       const before = listPayloadFiles(backupDir)
       const current = listPayloadFiles(packageDir)

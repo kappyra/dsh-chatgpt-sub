@@ -1,5 +1,5 @@
-# Dependabot — 依赖自动更新
-# 本项目零运行时依赖（仅 react peer），此配置用于跟踪构建/测试工具链。
+# Dependabot — automatic dependency updates
+# This project has zero runtime dependencies (only a react peer), so this config tracks the build/test toolchain.
 version: 2
 updates:
   - package-ecosystem: "npm"

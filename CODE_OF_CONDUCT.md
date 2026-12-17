@@ -1,37 +1,37 @@
-# 行为准则（Code of Conduct）
+# Code of Conduct
 
-## 我们的承诺
+## Our pledge
 
-为了营造开放、友好的社区环境，我们承诺：无论年龄、体型、残疾、种族、性别认同与表达、经验水平、教育背景、社会经济地位、国籍、个人外貌、宗教或性取向，参与者在本项目中的体验不受骚扰。
+In order to build an open and welcoming community, we pledge that everyone participating in this project has a harassment-free experience, regardless of age, body size, disability, ethnicity, gender identity and expression, experience level, education, socio-economic status, nationality, personal appearance, religion or sexual orientation.
 
-## 我们的标准
+## Our standards
 
-有助于创造积极环境的行为包括：
-- 使用友好、包容的语言；
-- 尊重不同的观点和经验；
-- 优雅地接受建设性批评；
-- 关注对社区最有利的事；
-- 对其他社区成员表示同理心。
+Behavior that helps create a positive environment includes:
+- using friendly, inclusive language;
+- respecting different viewpoints and experiences;
+- accepting constructive criticism gracefully;
+- focusing on what is best for the community;
+- showing empathy toward other community members.
 
-不可接受的行为包括：
-- 使用性化语言或性暗示；
-- 挑衅、侮辱或贬低性评论，人身攻击或政治攻击；
-- 公开或私下的骚扰；
-- 未经明确许可发布他人的私人信息；
-- 其他在专业场合被合理认为不恰当的行为。
+Unacceptable behavior includes:
+- using sexualized language or sexual innuendo;
+- provocative, insulting or derogatory comments, personal or political attacks;
+- public or private harassment;
+- publishing other people's private information without explicit permission;
+- other behavior that would reasonably be considered inappropriate in a professional setting.
 
-## 我们的责任
+## Our responsibilities
 
-维护者负责澄清可接受行为的标准，并会对任何不可接受的行为采取适当、公正的纠正措施。
+Maintainers are responsible for clarifying the standards of acceptable behavior and will take appropriate, fair corrective action against any unacceptable behavior.
 
-## 适用范围
+## Scope
 
-本行为准则适用于项目空间、公共空间，以及代表项目或社区时的一切场合。
+This code of conduct applies in project spaces, public spaces, and on any occasion when representing the project or community.
 
-## 执行
+## Enforcement
 
-可向维护者（SONGOAO25）报告滥用、骚扰或其他不可接受的行为。我们会审查并调查所有投诉，并做出必要且适当的回应。维护者有义务对事件报告者保密。
+Abuse, harassment or other unacceptable behavior can be reported to the maintainers (SONGOAO25). We review and investigate all complaints and respond as necessary and appropriate. Maintainers are obligated to keep the reporter's identity confidential.
 
-## 参考
+## Attribution
 
-本行为准则改编自 [Contributor Covenant](https://www.contributor-covenant.org/) 2.1 版。
+This code of conduct is adapted from version 2.1 of the [Contributor Covenant](https://www.contributor-covenant.org/).
