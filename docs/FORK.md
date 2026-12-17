@@ -2,6 +2,8 @@
 
 This repository is a fork of [SONGOAO25/dsh-chatgpt-sub](https://github.com/SONGOAO25/dsh-chatgpt-sub) (MIT, © 2026 SONGOAO25; the original `LICENSE` is unchanged). It adds exactly one capability and the safety work that capability needs. Everything else — the Sign in with ChatGPT flow, the local Responses normalising proxy, the Codex quota keep-alive, the update UI — is upstream code.
 
+Upstream base: the fork was merged with upstream **0.12.1** on 2026-12-17. Per-model reasoning levels now come from the account's model catalog (upstream 0.11.3); the fork's family table below remains the fallback for the default-effort card and for models whose catalog declares no levels.
+
 Install **this repository**, not the package name:
 
 ```
