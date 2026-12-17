@@ -4,6 +4,14 @@ Report reproducible bugs in [Issues](https://github.com/songoao25/dsh-chatgpt-su
 
 For security vulnerabilities, follow [SECURITY.md](SECURITY.md) rather than opening a public issue. Never attach credentials, sign-in files, conversation content or personal account data.
 
+## Language
+
+English is the working language of this project: code, comments, commit
+messages, documentation, tests, and review notes are written in English.
+Translations of user-facing documentation (for example `README.zh-CN.md`) are
+kept in sync with the English original. Non-English comments in legacy files
+are translated when the surrounding code is touched.
+
 ## Structure
 
 - `src/host.js`: account binding, sign-in maintenance, provider registration and RPC.

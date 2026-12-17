@@ -180,7 +180,7 @@ async function startPlugin(scenario) {
     async rpc(method, body) {
       const res = await originalFetch(base + method, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', 'x-dsh-chatgpt-sub': '1' },
         body: body === undefined ? '{}' : (typeof body === 'string' ? body : JSON.stringify(body)),
       })
       const text = await res.text()

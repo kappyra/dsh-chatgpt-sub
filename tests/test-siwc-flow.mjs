@@ -196,7 +196,7 @@ const base = 'http://127.0.0.1:' + rpcServer.address().port + route.path + '/'
 
 try {
   const started = await (await originalFetch(base + 'startCodexOAuth', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"language":"en"}',
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-chatgpt-sub': '1' }, body: '{"language":"en"}',
   })).json()
   assert.equal(started.ok, true)
   const authorize = new URL(started.authorizeUrl)
@@ -244,7 +244,7 @@ try {
 
   // 默认档位写进路由的 reasoning；两台模型都支持的 high 可以落地。
   const appliedEffort = await (await originalFetch(base + 'setDefaultEffort', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"effort":"high"}',
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-chatgpt-sub': '1' }, body: '{"effort":"high"}',
   })).json()
   assert.equal(appliedEffort.ok, true)
   assert.equal(appliedEffort.effort.preference, 'high')
@@ -252,14 +252,14 @@ try {
 
   // gpt-6.1-sol 不支持的 none 不能写进路由（否则 pi-ai 请求时会抛 UNSUPPORTED_REASONING_EFFORT）。
   const rejectedEffort = await (await originalFetch(base + 'setDefaultEffort', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"effort":"none"}',
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-chatgpt-sub': '1' }, body: '{"effort":"none"}',
   })).json()
   assert.equal(rejectedEffort.ok, true)
   assert.equal(rejectedEffort.effort.applied, null)
   assert.equal(sections['llm-pi-ai'].providers['chatgpt-siwc'].reasoning, undefined)
 
   const restoredEffort = await (await originalFetch(base + 'setDefaultEffort', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"effort":"auto"}',
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-chatgpt-sub': '1' }, body: '{"effort":"auto"}',
   })).json()
   assert.equal(restoredEffort.ok, true)
   assert.equal(restoredEffort.effort.preference, 'auto')
@@ -269,7 +269,7 @@ try {
   const editedRoute = sections['llm-pi-ai'].providers['chatgpt-siwc']
   editedRoute.models[0].reasoningEfforts = { off: null, low: 'low', medium: 'medium' }
   await originalFetch(base + 'setDefaultEffort', {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"effort":"auto"}',
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-chatgpt-sub': '1' }, body: '{"effort":"auto"}',
   })
   assert.deepEqual(
     sections['llm-pi-ai'].providers['chatgpt-siwc'].models[0].reasoningEfforts,
@@ -282,7 +282,7 @@ try {
   assert.ok(existsSync(process.env.DSH_CHATGPT_BIND_FILE))
   console.log('SIWC OAuth loopback + route + session: PASS')
 
-  const unbound = await (await originalFetch(base + 'unbindCodex', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).json()
+  const unbound = await (await originalFetch(base + 'unbindCodex', { method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-chatgpt-sub': '1' }, body: '{}' })).json()
   assert.equal(unbound.ok, true)
   assert.equal(sections['llm-pi-ai'].providers['chatgpt-siwc'], undefined)
   assert.equal(records.get('chatgpt-sub/session'), undefined)

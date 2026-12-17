@@ -13,6 +13,7 @@
 //   - system 消息必须改成 developer 消息。
 
 import { classifyHttpFailure, classifyNetworkError } from './network.js'
+import { constantTimeEqual } from './security.js'
 
 export const AUTH_ORIGIN = 'https://auth.openai.com'
 export const AUTHORIZE_URL = AUTH_ORIGIN + '/api/accounts/authorize'
@@ -248,7 +249,9 @@ async function fetchJwks(url, signal) {
   return isObject(body) && Array.isArray(body.keys) ? body.keys : []
 }
 
-// 按官方要求验签 + 校验 iss/aud/exp/nonce。任何一步失败都抛错，调用方不得保存凭证。
+// Verify signature and claims as the official SIWC documentation requires:
+// signature against the published JWKS, then iss / aud / azp / exp / iat /
+// nonce / sub. Any failure throws, and the caller must not persist credentials.
 export async function verifyIdToken(idToken, options, deps) {
   const opts = isObject(options) ? options : {}
   const decoded = decodeJwt(idToken)
@@ -256,8 +259,18 @@ export async function verifyIdToken(idToken, options, deps) {
   const alg = decoded.header.alg
   if (alg !== 'RS256') throw new Error('ID token algorithm is not RS256')
   const jwksUrl = isNonEmptyString(opts.jwksUrl) ? opts.jwksUrl : DEFAULT_JWKS_URL
+  // The key set is fetched over the network: HTTPS is mandatory, with a
+  // loopback exception so tests (and local diagnostics) can mock it.
+  const jwksTarget = new URL(jwksUrl)
+  if (jwksTarget.protocol !== 'https:' && jwksTarget.hostname !== '127.0.0.1' && jwksTarget.hostname !== 'localhost') {
+    throw new Error('JWKS URL must use HTTPS')
+  }
   const keys = await fetchJwks(jwksUrl, opts.signal)
-  const jwk = keys.find(function (key) { return isObject(key) && key.kid === decoded.header.kid && key.kty === 'RSA' })
+  const jwk = keys.find(function (key) {
+    return isObject(key) && key.kid === decoded.header.kid && key.kty === 'RSA' &&
+      (key.use === undefined || key.use === 'sig') &&
+      (key.alg === undefined || key.alg === 'RS256')
+  })
   if (!jwk) throw new Error('ID token signing key was not published')
   const crypto = deps && deps.crypto ? deps.crypto : await import('node:crypto')
   const key = crypto.createPublicKey({ key: jwk, format: 'jwk' })
@@ -267,8 +280,15 @@ export async function verifyIdToken(idToken, options, deps) {
   if (claims.iss !== AUTH_ORIGIN) throw new Error('ID token issuer is invalid')
   const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud]
   if (opts.clientId && !audience.includes(opts.clientId)) throw new Error('ID token audience is invalid')
-  if (typeof claims.exp !== 'number' || claims.exp * 1000 <= Date.now()) throw new Error('ID token has expired')
-  if (opts.nonce && claims.nonce !== opts.nonce) throw new Error('ID token nonce is invalid')
+  // OIDC: with multiple audiences the authorized party must name this client.
+  if (opts.clientId && isNonEmptyString(claims.azp) && claims.azp !== opts.clientId) throw new Error('ID token authorized party is invalid')
+  const now = Date.now()
+  if (typeof claims.exp !== 'number' || !isFinite(claims.exp) || claims.exp * 1000 <= now) throw new Error('ID token has expired')
+  // A token issued in the future points at a wrong system clock or a forged
+  // token; two minutes of skew is the usual allowance.
+  if (typeof claims.iat === 'number' && isFinite(claims.iat) && claims.iat * 1000 > now + 120000) throw new Error('ID token was issued in the future')
+  if (typeof claims.nbf === 'number' && isFinite(claims.nbf) && claims.nbf * 1000 > now + 120000) throw new Error('ID token is not valid yet')
+  if (opts.nonce && !constantTimeEqual(isNonEmptyString(claims.nonce) ? claims.nonce : '', String(opts.nonce))) throw new Error('ID token nonce is invalid')
   if (!isNonEmptyString(claims.sub)) throw new Error('ID token has no subject')
   return claims
 }

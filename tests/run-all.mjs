@@ -19,6 +19,7 @@ const files = [
   'test-release-chain.mjs',
   'test-source-guards.mjs',
   'test-siwc-host.mjs',
+  'test-security-hardening.mjs',
   'test-reasoning-effort.mjs',
   'test-fork-safety.mjs',
   'test-codex-quota.mjs',

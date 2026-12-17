@@ -42,7 +42,7 @@ try {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + server.address().port + route.path + '/';
   const request = async (method, body) => {
-    const response = await originalFetch(base + method, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const response = await originalFetch(base + method, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-dsh-chatgpt-sub': '1' }, body: JSON.stringify(body) });
     return { status: response.status, data: await response.json() };
   };
   const initial = await request('getUpdateState');
