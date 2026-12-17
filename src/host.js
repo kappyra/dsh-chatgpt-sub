@@ -6,13 +6,15 @@ import { homedir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
+import { isDeepStrictEqual } from 'node:util'
 import { LOCALES } from './locales.js'
 import { classifyRestart, createSelfUpdater } from './self-update.js'
-import { PACKAGE_DIR, UPDATE_REGISTRY_URL, compareSemver, isForkBuild, packageVersion } from './version.js'
+import { describeInstallOwner } from './install-owner.js'
+import { PACKAGE_DIR, PACKAGE_NAME, UPDATE_REGISTRY_URL, compareSemver, isForkBuild, packageVersion } from './version.js'
 import {
   API_ORIGIN, APP_NAME_HINT, CALLBACK_PATH, DYNAMIC_CLIENT_ID,
   accountFromIdToken, buildAuthorizeUrl, createPkcePair, exchangeAuthorizationCode,
-  hasPlanUsage, maskEmail, newState, parseCallbackParams, parseModelList,
+  hasPlanUsage, maskEmail, newState, parseCallbackParams, parseModelList, sanitizeInputModalities,
   refreshTokens, revokeRefreshToken, scopesFromAccessToken, verifyIdToken,
 } from './siwc.js'
 import { classifyHttpFailure, classifyNetworkError } from './network.js'
@@ -21,6 +23,7 @@ import { startResponsesProxy } from './proxy.js'
 import { keepCodexQuota } from './codex-quota.js'
 import { createRedactingLogger, redactError, redactText } from './redact.js'
 import { constantTimeEqual, isCrossSiteRequest, isTrustedAuthorizeUrl, oauthPageSecurityHeaders, quoteShellArgument } from './security.js'
+import { createOutboundProxy } from './outbound-proxy.js'
 
 // Every host log line goes through these two sinks, so a token pasted into an
 // error message by any layer is masked before it reaches the terminal or a log
@@ -106,10 +109,11 @@ function updateLatestTtlMs() {
 
 const updateLatestCache = { value: null, expiresAt: 0, pending: null }
 
-function fetchLatestVersion() {
+function fetchLatestVersion(fetchImpl) {
+  const doFetch = typeof fetchImpl === 'function' ? fetchImpl : fetch
   const controller = new AbortController()
   const timer = setTimeout(function () { controller.abort() }, UPDATE_CHECK_TIMEOUT_MS)
-  return fetch(UPDATE_REGISTRY_URL, {
+  return doFetch(UPDATE_REGISTRY_URL, {
     headers: { accept: 'application/json' },
     signal: controller.signal,
   }).then(function (response) { return response.ok ? response.json() : null })
@@ -118,11 +122,11 @@ function fetchLatestVersion() {
     .finally(function () { clearTimeout(timer) })
 }
 
-function latestVersion() {
+function latestVersion(fetchImpl) {
   const now = Date.now()
   if (now < updateLatestCache.expiresAt) return Promise.resolve(updateLatestCache.value)
   if (updateLatestCache.pending) return updateLatestCache.pending
-  const pending = fetchLatestVersion().then(function (value) {
+  const pending = fetchLatestVersion(fetchImpl).then(function (value) {
     if (value !== null) updateLatestCache.value = value
     updateLatestCache.expiresAt = Date.now() + (value !== null ? updateLatestTtlMs() : UPDATE_LATEST_RETRY_MS)
     return updateLatestCache.value
@@ -168,6 +172,10 @@ const OLD_PROVIDER_ID = 'openai-codex'
 const OAUTH_CALLBACK_TIMEOUT_MS = Number(process.env.DSH_CHATGPT_OAUTH_TIMEOUT_MS) > 0
   ? Number(process.env.DSH_CHATGPT_OAUTH_TIMEOUT_MS)
   : 5 * 60 * 1000
+// 旧绑定文件只缓存了模型 id 和名字，没有档位能力。版本号对不上时下轮
+// 同步重新拉一次目录补齐，拉不到就沿用旧缓存、这一轮不升级。
+// v3：目录开始记录 input_modalities，旧绑定要重拉一次补齐模态。
+const MODEL_CATALOG_VERSION = 3
 const SYNC_INTERVAL_MS = 10 * 60 * 1000
 const REFRESH_AHEAD_MS = 10 * 60 * 1000
 const DEFAULT_CONTEXT_WINDOW = 128000
@@ -231,6 +239,7 @@ function readBindFlag() {
       hostId: typeof data.hostId === 'string' && data.hostId.length > 0 ? data.hostId : null,
       email: typeof data.email === 'string' && data.email.length > 0 ? data.email : null,
       plan: typeof data.plan === 'string' && data.plan.length > 0 ? data.plan : null,
+      modelCatalogVersion: data.modelCatalogVersion,
       models: Array.isArray(data.models) ? data.models.filter(function (m) { return m && typeof m.id === 'string' }) : [],
     }
   } catch (err) {
@@ -435,12 +444,21 @@ function writePreferences(patch) {
  */
 function applicableDefaultEffort(preference, models) {
   if (preference === 'auto' || !EFFORT_LEVELS.includes(preference)) return null
-  const lists = (Array.isArray(models) ? models : [])
+  const list = (Array.isArray(models) ? models : [])
+  const lists = list
     .map(function (model) { return model && reasoningEffortsForModel(model.id) })
     .filter(Boolean)
   if (lists.length === 0) return null
   const supported = lists.every(function (map) { return Object.hasOwn(map, preference) })
-  return supported ? preference : null
+  // The family table is a fallback: when the account catalog declares its own
+  // levels, a default the catalog does not list must not be written to the
+  // route, or every request with that model fails with a 400.
+  const catalogSupported = list.every(function (model) {
+    if (!model || model.reasoningEfforts === false) return true
+    const catalog = validEffortMap(model.reasoningEfforts)
+    return catalog === null || Object.hasOwn(catalog, preference)
+  })
+  return supported && catalogSupported ? preference : null
 }
 
 /**
@@ -484,6 +502,78 @@ function offeredEffortLevels(models) {
   })
 }
 
+// 目录里的一个模型 → 写进路由配置的模型条目。
+// input 与 reasoningEfforts 一样：用户手工改过的值保留，只有「没写过」或
+// 「还是上一轮目录同步生成的值」才跟目录更新。
+export function routeModel(model, configured, previous) {
+  const entry = { ...configured, id: model.id }
+  if (entry.name === undefined || entry.name === previous?.name) entry.name = model.name
+  // 三处来源都先收敛：目录缓存可能被旧版/手改污染，用户配置也可能写了
+  // DSH 不认的值。非法值当「没声明」，不原样写进路由让宿主去猜。
+  const configuredInput = sanitizeInputModalities(configured?.input)
+  const catalogInput = sanitizeInputModalities(model.input)
+  const previousInput = sanitizeInputModalities(previous?.input)
+  // DSH 把空的 input 列表当「没声明」处理（回退路由的 defaultInput），
+  // 而设置层落盘时会给没写的模型补一个 input: []。这种空表不能当成
+  // 用户的选择，否则老绑定升级后永远拿不到目录里的 image。
+  if (catalogInput) {
+    if (!configuredInput || isDeepStrictEqual(configuredInput, previousInput)) {
+      entry.input = catalogInput
+    } else {
+      entry.input = configuredInput
+    }
+  } else if (configuredInput) {
+    entry.input = configuredInput
+  } else {
+    delete entry.input
+  }
+  // 目录这次没给模态（旧缓存、拉取失败）：不写 input，沿用现有配置或
+  // 路由的 defaultInput。绝不在这里把用户已声明的图片输入清掉。
+  if (!Array.isArray(model.supportedWireEfforts)) return entry
+
+  const configuredEfforts = configured?.reasoningEfforts
+  if (configuredEfforts === undefined || isDeepStrictEqual(configuredEfforts, previous?.reasoningEfforts)) {
+    entry.reasoningEfforts = model.reasoningEfforts
+  } else if (configuredEfforts && Object.hasOwn(configuredEfforts, 'off') && model.supportedWireEfforts.length) {
+    // openai-responses 里 DSH 的 off:null 会发成 "none"。目录没列出这
+    // 个值时，把 off 换成目录支持的关档、或者直接去掉，让模型自己选
+    // 默认强度，而不是让客户端对着不支持的档位报 400。
+    const wire = configuredEfforts.off ?? 'none'
+    if (!model.supportedWireEfforts.includes(wire)) {
+      const efforts = { ...configuredEfforts }
+      if (model.reasoningEfforts?.off !== undefined) efforts.off = model.reasoningEfforts.off
+      else delete efforts.off
+      entry.reasoningEfforts = Object.keys(efforts).length ? efforts : model.reasoningEfforts
+    }
+  }
+  return entry
+}
+
+export function routeValue(baseUrl, models, existingModels, previousModels) {
+  const value = {
+    displayName: PROVIDER_DISPLAY,
+    api: 'openai-responses',
+    baseURL: baseUrl,
+    apiKeyEnv: TOKEN_REF,
+    models: models.map(function (model) {
+      const configured = existingModels.find(entry => entry.id === model.id)
+      const previous = previousModels.find(entry => entry.id === model.id)
+      return routeModel(model, configured, previous)
+    }),
+    defaultContextWindow: DEFAULT_CONTEXT_WINDOW,
+    defaultMaxTokens: DEFAULT_MAX_TOKENS,
+    // 目录没给模态时的保守回退；模型自己声明了 input 的以模型为准。
+    defaultInput: ['text'],
+    transport: 'sse',
+  }
+  // The fork's default-effort preference is applied on top of the
+  // catalog-derived per-model efforts.
+  const preference = readPreferences().defaultEffort
+  const defaultEffort = applicableDefaultEffort(preference, models)
+  if (defaultEffort !== null) value.reasoning = defaultEffort
+  return value
+}
+
 export { readSettingsSection, settingsServiceReady, parseSession, pickDefaultModel, planDisplayName, needsRefresh, terminalRefreshError }
 export { EFFORT_LEVELS, validEffortMap, effortLevelsForModel, reasoningEffortsForModel, readPreferences, writePreferences, applicableDefaultEffort, offeredEffortLevels }
 export { exchangeFailure, modelsFailure, idTokenFailure, refreshFailure }
@@ -499,14 +589,31 @@ export default {
       : process.env.DSH_CHATGPT_SELF_UPDATE !== 'off') && isLoadedAsProfilePlugin()
     // Codex 额度代续期默认开；DSH_CHATGPT_CODEX_QUOTA_KEEP=off 可完全关掉。
     const CODEX_QUOTA_KEEP_ENABLED = process.env.DSH_CHATGPT_CODEX_QUOTA_KEEP !== 'off'
+    let profileContext = null
+    try { profileContext = typeof ctx.get === 'function' ? ctx.get('profileContext') : null } catch (err) { profileContext = null }
+    const proxyRuntime = createOutboundProxy({
+      dataDir: DATA_DIR,
+      profileContext: profileContext,
+      log: function (message) { try { console.warn('[dsh-chatgpt-sub] ' + message) } catch (err) {} },
+    })
+    const proxyFetch = proxyRuntime.fetch
     const SELF_UPDATE_DELAY_MS = 8000
     let updatePageVisited = false
     let selfUpdater = null
     if (SELF_UPDATE_ENABLED) {
+      // 版本归属：profile 的 spec 钉死了来源或精确版本时，自更新只报告不落地（见 install-owner.js）。
+      // DSH_CHATGPT_SELF_UPDATE=force 是「我知道会被还原，但就要现在更新」的显式逃生门。
+      const installOwner = describeInstallOwner(PACKAGE_DIR, PACKAGE_NAME)
+      if (process.env.DSH_CHATGPT_SELF_UPDATE === 'force') {
+        installOwner.selfUpdateAllowed = true
+        installOwner.reason = 'forced'
+      }
       selfUpdater = createSelfUpdater({
         packageDir: PACKAGE_DIR,
         dataDir: UPDATE_DATA_DIR,
         runningVersion: packageVersion(),
+        installOwner: installOwner,
+        fetch: proxyFetch,
         autoInstallAllowed: function () { return !updatePageVisited },
         log: logWarn,
       })
@@ -534,11 +641,12 @@ export default {
         autoUpdate: false, pendingVersion: null, updatedAt: null, lastError: null, lastCheckAt: null,
         runningVersion: current, diskVersion: current, updated: false, disabled: true, lastErrorKind: null,
         forkBuild: isForkBuild(),
+        installOwner: null,
       }
     }
 
     async function updateStatePayload() {
-      const latest = await latestVersion()
+      const latest = await latestVersion(proxyFetch)
       const current = packageVersion()
       const update = selfUpdateState()
       const delta = compareSemver(current, update.runningVersion)
@@ -634,6 +742,7 @@ export default {
           if (tokenRef.previous && Date.now() - tokenRef.previousAt < 2 * 60 * 1000) accepted.push(tokenRef.previous)
           return accepted
         },
+        fetch: proxyFetch,
         log: logInfo,
       }).then(function (handle) {
         proxy = handle
@@ -650,46 +759,11 @@ export default {
         ctx.effect(function () {
           return function () { if (proxy) { try { proxy.close() } catch (err) {} } }
         }, 'dsh-chatgpt-sub: local proxy')
+        ctx.effect(function () {
+          return function () { try { proxyRuntime.dispose() } catch (err) {} }
+        }, 'dsh-chatgpt-sub: outbound proxy')
       }
     } catch (err) {}
-
-    function routeValue(baseUrl, models, existing) {
-      const preference = readPreferences().defaultEffort
-      const defaultEffort = applicableDefaultEffort(preference, models)
-      const previousModels = existing && Array.isArray(existing.models) ? existing.models : []
-      const value = {
-        displayName: PROVIDER_DISPLAY,
-        api: 'openai-responses',
-        baseURL: baseUrl,
-        apiKeyEnv: TOKEN_REF,
-        models: models.map(function (model) {
-          const previous = previousModels.find(function (entry) { return entry && entry.id === model.id })
-          // 用户在「模型」设置页手工调过档位就照办：那是官方入口，本插件只负责把
-          // 没调过的模型按能力表补上默认档位，不能十分钟后把人家的修改覆盖回去。
-          const kept = previous ? validEffortMap(previous.reasoningEfforts) : null
-          const derived = reasoningEffortsForModel(model.id)
-          const efforts = previous && previous.reasoningEfforts === false
-            ? false
-            : kept !== null
-              ? kept
-              : derived === null ? false : derived
-          // 同一处道理也适用输入模态：用户在设置页给模型开过图片输入，路由重写时
-          // 不能把 input 丢掉（丢一次就只剩文本，之后每次同步都还是文本）。
-          const entry = { id: model.id, name: model.name, reasoningEfforts: efforts }
-          if (previous && Array.isArray(previous.input)) entry.input = previous.input
-          if (previous && previous.reasoningEffortsAutofilled !== undefined) {
-            entry.reasoningEffortsAutofilled = previous.reasoningEffortsAutofilled
-          }
-          return entry
-        }),
-        defaultContextWindow: DEFAULT_CONTEXT_WINDOW,
-        defaultMaxTokens: DEFAULT_MAX_TOKENS,
-        defaultInput: ['text'],
-        transport: 'sse',
-      }
-      if (defaultEffort !== null) value.reasoning = defaultEffort
-      return value
-    }
 
     async function ensureRoute(flag, models) {
       const service = settings()
@@ -704,7 +778,16 @@ export default {
         if (existing && existing.apiKeyEnv !== TOKEN_REF) {
           return { ok: false, owned: false, code: 'route.occupied', message: MSG_ROUTE_CONFLICT }
         }
-        const value = routeValue(proxy.baseUrl, models, existing)
+        const value = routeValue(proxy.baseUrl, models, existing?.models || [], flag.models || [])
+        // pi-ai 只在 provider 声明 supportsStrictMode 时，才会把 strict
+        // 标志写进发往订阅线路的工具定义。没声明时标志被省略，可选参数的
+        // 工具会被上游塞进多余的空字符串参数。默认声明支持；用户自己在
+        // 设置里写过的值优先。compat 不是对象时当作没写过，不许让一次损坏
+        // 的设置把整个路由写坏。
+        const existingCompat = existing && existing.compat && typeof existing.compat === 'object' && !Array.isArray(existing.compat)
+          ? existing.compat
+          : {}
+        value.compat = { supportsStrictMode: true, ...existingCompat }
         if (!existing || JSON.stringify(existing) !== JSON.stringify(value)) {
           await service.mutate('llm-pi-ai', [{ op: 'set', path: ['providers', PROVIDER_ID], value: value }])
         }
@@ -804,7 +887,7 @@ export default {
     async function fetchModels(accessToken) {
       let response
       try {
-        response = await fetch(API_ORIGIN + '/models', {
+        response = await proxyFetch(API_ORIGIN + '/models', {
           headers: { authorization: 'Bearer ' + accessToken, accept: 'application/json' },
           signal: AbortSignal.timeout(20000),
         })
@@ -829,7 +912,7 @@ export default {
             if (!current) { outcome = { ok: false, code: 'no-session' }; return undefined }
             if (!needsRefresh(current, now)) { outcome = { ok: true, session: current, unchanged: true }; return undefined }
             if (!current.refreshToken) { outcome = { ok: false, code: 'no-refresh', terminal: true }; return undefined }
-            const result = await refreshTokens({ clientId: current.clientId, refreshToken: current.refreshToken }, AbortSignal.timeout(20000))
+            const result = await refreshTokens({ clientId: current.clientId, refreshToken: current.refreshToken }, AbortSignal.timeout(20000), proxyFetch)
             if (!result.ok) {
               outcome = { ok: false, code: result.error || ('http-' + result.status), terminal: terminalRefreshError(result.error), failure: result.failure || null }
               return undefined
@@ -871,7 +954,7 @@ export default {
       if (!current) return { ok: false, code: 'no-session' }
       if (!needsRefresh(current, now)) return { ok: true, session: current, unchanged: true }
       if (!current.refreshToken) return { ok: false, code: 'no-refresh', terminal: true }
-      const result = await refreshTokens({ clientId: current.clientId, refreshToken: current.refreshToken }, AbortSignal.timeout(20000))
+      const result = await refreshTokens({ clientId: current.clientId, refreshToken: current.refreshToken }, AbortSignal.timeout(20000), proxyFetch)
       if (!result.ok) return { ok: false, code: result.error || ('http-' + result.status), terminal: terminalRefreshError(result.error), failure: result.failure || null }
       const next = Object.assign({}, current, {
         accessToken: result.tokens.accessToken,
@@ -1022,16 +1105,19 @@ export default {
 
       if (modelsCache.length === 0) modelsCache = Array.isArray(flag.models) ? flag.models : []
       let modelsFetchFailure = null
-      if (modelsCache.length === 0) {
+      let fetchedModels = null
+      if (modelsCache.length === 0 || flag.modelCatalogVersion !== MODEL_CATALOG_VERSION) {
         const fetched = await fetchModels(active.accessToken)
         if (fetched.models) {
-          modelsCache = fetched.models
-          try { writeBindFlag(Object.assign({}, flag, { models: fetched.models })) } catch (err) {}
+          const current = readBindFlag()
+          if (!current.bound || current.boundAt !== flag.boundAt) return
+          fetchedModels = fetched.models
         } else {
           modelsFetchFailure = fetched.failure
         }
       }
-      if (modelsCache.length === 0) {
+      const models = fetchedModels || modelsCache
+      if (models.length === 0) {
         // 没读到模型就不能算同步成功：以前这里拿空数组照样写路由并置 ok，
         // 界面显示「已连接」，实际没有任何模型可用，用户无从知道卡在哪。
         // 按失败原因报对应的 models.* 错误码，这一轮不写路由，等下轮重试。
@@ -1049,7 +1135,7 @@ export default {
         return
       }
 
-      const route = await ensureRoute(flag, modelsCache)
+      const route = await ensureRoute(flag, models)
       if (!route.ok) {
         state.ok = false
         state.lastSyncAt = now
@@ -1057,6 +1143,13 @@ export default {
         state.routeConfigured = false
         state.error = { kind: 'route', code: route.code || 'route.unknown', message: route.message, ...(route.detail ? { detail: route.detail } : {}) }
         return
+      }
+
+      if (fetchedModels) {
+        const current = readBindFlag()
+        if (!current.bound || current.boundAt !== flag.boundAt) return
+        modelsCache = fetchedModels
+        try { writeBindFlag({ ...current, models: fetchedModels, modelCatalogVersion: MODEL_CATALOG_VERSION }) } catch (err) {}
       }
 
       state.ok = true
@@ -1070,6 +1163,7 @@ export default {
       if (!quotaKeepInFlight) {
         quotaKeepInFlight = keepCodexQuota(CODEX_AUTH_FILE, {
           enabled: CODEX_QUOTA_KEEP_ENABLED,
+          fetchImpl: proxyFetch,
           log: logWarn,
         }).catch(function () { return null }).finally(function () { quotaKeepInFlight = null })
       }
@@ -1223,7 +1317,7 @@ export default {
           code: callback.code,
           verifier: input.verifier,
           redirectUri: input.listener.redirectUri,
-        })
+        }, undefined, proxyFetch)
         if (!exchanged.ok) {
           const mapped = exchangeFailure(exchanged.failure)
           oauthLastError = {
@@ -1241,7 +1335,7 @@ export default {
 
         let claims = null
         try {
-          claims = await verifyIdToken(exchanged.tokens.idToken, { clientId: issuedClientId, nonce: input.nonce })
+          claims = await verifyIdToken(exchanged.tokens.idToken, { clientId: issuedClientId, nonce: input.nonce }, { fetch: proxyFetch })
         } catch (err) {
           const mapped = idTokenFailure(err && err.failure ? err.failure : null)
           oauthLastError = {
@@ -1319,7 +1413,8 @@ export default {
         }
         modelsCache = models
 
-        const routeResult = await ensureRoute({ routeOwned: true }, models)
+        const previousFlag = readBindFlag()
+        const routeResult = await ensureRoute(previousFlag, models)
         if (!routeResult.ok) {
           await abandonNewSession()
           oauthLastError = { kind: 'route', code: routeResult.code || 'route.unknown', message: routeResult.message }
@@ -1354,6 +1449,7 @@ export default {
           email: session.email,
           plan: session.plan,
           models: models,
+          modelCatalogVersion: fetched.models ? MODEL_CATALOG_VERSION : previousFlag.modelCatalogVersion,
           routeOwned: true,
           defaultModelManaged: Boolean(defaultModel.previous),
           previousDefaultModel: defaultModel.previous,
@@ -1430,7 +1526,7 @@ export default {
         const session = await readSession()
         let revocation = null
         if (session && session.refreshToken && session.clientId) {
-          const revoked = await revokeRefreshToken({ clientId: session.clientId, refreshToken: session.refreshToken }, AbortSignal.timeout(10000))
+          const revoked = await revokeRefreshToken({ clientId: session.clientId, refreshToken: session.refreshToken }, AbortSignal.timeout(10000), proxyFetch)
           // Local cleanup always proceeds; an unconfirmed remote revocation is
           // reported so the user can disconnect the app in ChatGPT Settings.
           if (!revoked || !revoked.ok) revocation = 'unconfirmed'
@@ -1559,8 +1655,10 @@ export default {
       startCodexOAuth: function (args) { return startOAuthRpc(args) },
       refreshModels: function () { return refreshModelsRpc() },
       unbindCodex: function () { return unbindRpc() },
+      getProxyState: function () { return proxyRuntime.getState({ refresh: true }) },
+      setProxyConfig: function (args) { return proxyRuntime.setConfig(args) },
     }
-    const MUTATING = { startCodexOAuth: true, refreshModels: true, unbindCodex: true, setDefaultEffort: true, checkUpdate: true, enterUpdatePage: true, installUpdate: true, runUpdateCheck: true, setUpdateAuto: true, rollbackUpdate: true }
+    const MUTATING = { startCodexOAuth: true, refreshModels: true, unbindCodex: true, setDefaultEffort: true, checkUpdate: true, enterUpdatePage: true, installUpdate: true, runUpdateCheck: true, setUpdateAuto: true, rollbackUpdate: true, setProxyConfig: true }
 
     // 读取契约见 src/http-body.js：超限只 reject 不毁连接，413 才送得出去。
     const readBody = readRequestBody

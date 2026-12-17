@@ -61,7 +61,9 @@ The browser confirms success only after the plugin has validated the sign-in and
 
 **Sign in again** renews the binding. **Unbind** revokes the refresh token and disconnects the account from this plugin. An existing Codex CLI sign-in is not adopted by the plugin.
 
-If the sign-in fails with a network error, the plugin names the cause instead of reporting one generic connection failure: the region was refused, the request timed out, the domain did not resolve, the connection was refused, the network is unreachable, or the response carried an unexpected HTTP status. A region refusal means OpenAI declined the request from the current location. Set `HTTPS_PROXY` in `~/.dsh/.env` and restart DSH completely, because the proxy variables are read at startup and a page refresh does not apply them. The other cases point at the local network or proxy. The same breakdown applies when the sign-in succeeds but the model list cannot be read. [docs/INSTALL.md](docs/INSTALL.md) lists every case with its fix.
+**Network proxy** on the plugin page offers three modes: **Direct**, **Use system proxy**, and **Custom proxy port**. Every outbound request this plugin makes — sign-in, token renewal, model lists, update checks and downloads, and Codex quota renewal — follows this choice. Changes apply to the next request without restarting DSH. On Windows the system proxy is read from the OS proxy settings, on macOS from `scutil --proxy`; when the system has no usable HTTP proxy, the plugin falls back to proxy environment variables such as `HTTPS_PROXY`. Automatic proxy scripts (PAC) and SOCKS proxies are not supported for this option; use **Custom proxy port** with a local HTTP proxy instead. The choice is stored in `proxy.json` in the plugin data directory.
+
+If the sign-in fails with a network error, the plugin names the cause instead of reporting one generic connection failure: the region was refused, the request timed out, the domain did not resolve, the connection was refused, the network is unreachable, or the response carried an unexpected HTTP status. A region refusal means OpenAI declined the request from the current location. Choose **Use system proxy** or **Custom proxy port** under **Network proxy** on the plugin page, or set `HTTPS_PROXY` in `~/.dsh/.env` and restart DSH completely (environment proxy variables are read at startup; the in-plugin option takes effect immediately). The other cases point at the local network or proxy. The same breakdown applies when the sign-in succeeds but the model list cannot be read. [docs/INSTALL.md](docs/INSTALL.md) lists every case with its fix.
 
 ## Sign-in data and updates
 
@@ -85,6 +87,16 @@ The plugin includes English, Simplified and Traditional Chinese, Japanese, Korea
 - Test: `node tests/run-all.mjs`
 - Contributing: [CONTRIBUTING.md](CONTRIBUTING.md)
 - Security reports: [SECURITY.md](SECURITY.md)
+
+## Thanks
+
+Thanks to everyone who contributed code or reported issues.
+
+<a href="https://github.com/zeki520"><img src="https://github.com/zeki520.png?size=80" width="40" alt="zeki520" title="zeki520"></a> <a href="https://github.com/tosljy"><img src="https://github.com/tosljy.png?size=80" width="40" alt="tosljy" title="tosljy"></a> <a href="https://github.com/lll114514lll1919810lll"><img src="https://github.com/lll114514lll1919810lll.png?size=80" width="40" alt="lll114514lll1919810lll" title="lll114514lll1919810lll"></a> <a href="https://github.com/ObnubiladO"><img src="https://github.com/ObnubiladO.png?size=80" width="40" alt="ObnubiladO" title="ObnubiladO"></a> <a href="https://github.com/ZSj925"><img src="https://github.com/ZSj925.png?size=80" width="40" alt="ZSj925" title="ZSj925"></a> <a href="https://github.com/Myblueroom"><img src="https://github.com/Myblueroom.png?size=80" width="40" alt="Myblueroom" title="Myblueroom"></a> <a href="https://github.com/zurdonman"><img src="https://github.com/zurdonman.png?size=80" width="40" alt="zurdonman" title="zurdonman"></a>
+
+**Code** [@zeki520](https://github.com/zeki520) [@tosljy](https://github.com/tosljy) [@lll114514lll1919810lll](https://github.com/lll114514lll1919810lll) [@ObnubiladO](https://github.com/ObnubiladO) [@ZSj925](https://github.com/ZSj925)
+
+**Feedback** [@Myblueroom](https://github.com/Myblueroom) [@zurdonman](https://github.com/zurdonman)
 
 ## License
 

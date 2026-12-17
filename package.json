@@ -1,6 +1,6 @@
 {
   "name": "dsh-chatgpt-sub",
-  "version": "0.11.2",
+  "version": "0.12.1",
   "description": "Sign in with ChatGPT (official SIWC) to use ChatGPT plan models in DSH.",
   "keywords": [
     "deepseek-harness",
@@ -58,5 +58,8 @@
   },
   "peerDependencies": {
     "react": "^18.0.0"
+  },
+  "devDependencies": {
+    "undici": "^7.30.5"
   }
 }

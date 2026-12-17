@@ -34,7 +34,7 @@ import { normalizeResponsesBody, parseModelList, buildAuthorizeUrl, parseCallbac
   assert.equal(body.top_p, undefined)
   assert.equal(body.metadata, undefined)
   assert.equal(body.prompt_cache_retention, undefined)
-  assert.equal(body.input.length, 2, 'reasoning items are dropped')
+  assert.equal(body.input.length, 2, 'reasoning without encrypted content is dropped')
   assert.equal(body.input[0].role, 'developer', 'system becomes developer')
   assert.equal(body.tools.length, 1)
   assert.equal(body.tools[0].type, 'namespace')
@@ -42,6 +42,57 @@ import { normalizeResponsesBody, parseModelList, buildAuthorizeUrl, parseCallbac
   assert.equal(body.tools[0].tools[0].name, 'Read')
   assert.equal(body.tool_choice, 'auto')
   console.log('normalizeResponsesBody: PASS')
+}
+
+// namespace 包装不许动工具本身：strict 标志与可选参数原样保留，
+// 上游才能按 strict 标志决定怎么发可选参数。
+{
+  const tools = [
+    { type: 'function', name: 'read', description: 'read', parameters: { type: 'object', properties: { path: { type: 'string' } } }, strict: false },
+    { type: 'function', name: 'write', description: 'write', parameters: { type: 'object', properties: { content: { type: 'string' } }, required: ['content'] }, strict: true },
+  ]
+  const body = normalizeResponsesBody({ model: 'gpt-6.1-sol', tools: structuredClone(tools) })
+  assert.equal(body.tools.length, 1)
+  assert.deepEqual(body.tools[0].tools, tools, '工具包进 namespace 后 strict 标志与可选参数必须原样保留')
+  console.log('namespace keeps tool strict flags: PASS')
+}
+
+// 无状态续答：两轮工具调用的历史，带密文的推理条目按原顺序完整保留；
+// 只有 id 的引用、密文缺失/空白/非字符串的条目、item_reference 一律丢掉。
+// 密文是唯一判定信号：没带 id、或 status 不是 completed 的条目，只要密文
+// 有效就保留（密文本身只在推理完成后才有）。
+function replayHistory() {
+  const reasoning1 = {
+    type: 'reasoning', id: 'rs_1', encrypted_content: 'opaque-payload-1',
+    status: 'completed', summary: [{ type: 'summary_text', text: 'Round 1' }],
+  }
+  const reasoning2 = {
+    type: 'reasoning', encrypted_content: 'opaque-payload-2',
+    status: 'in_progress', summary: [{ type: 'summary_text', text: 'Round 2' }],
+  }
+  const call1 = { type: 'function_call', call_id: 'call_1', name: 'Read', arguments: '{}' }
+  const result1 = { type: 'function_call_output', call_id: 'call_1', output: '37' }
+  const call2 = { type: 'function_call', call_id: 'call_2', name: 'Write', arguments: '{}' }
+  const result2 = { type: 'function_call_output', call_id: 'call_2', output: 'ok' }
+  const input = [
+    { type: 'reasoning', id: 'rs_id_only', summary: [] },
+    reasoning1, call1,
+    { type: 'item_reference', id: 'rs_1' },
+    { type: 'reasoning', encrypted_content: '' },
+    { type: 'reasoning', encrypted_content: '   ' },
+    { type: 'reasoning', encrypted_content: 42 },
+    result1, reasoning2, call2, result2,
+  ]
+  return { input, expected: [reasoning1, call1, result1, reasoning2, call2, result2] }
+}
+
+{
+  const { input, expected } = replayHistory()
+  const original = structuredClone(input)
+  const body = normalizeResponsesBody({ input })
+  assert.deepEqual(body.input, expected, 'replay complete encrypted items in order across two tool rounds')
+  assert.deepEqual(input, original, 'preserve the original history')
+  console.log('stateless encrypted reasoning replay: PASS')
 }
 
 {
@@ -107,6 +158,7 @@ const sections = { 'llm-pi-ai': { providers: {} } }
 let selection = { provider: 'deepseek-official', model: 'synthetic' }
 let nonceSeen = null
 let tokenCalls = 0
+let forwardedResponseRequest
 
 const credentials = {
   async readRecord(key) { return records.get(key) },
@@ -159,13 +211,17 @@ globalThis.fetch = async function (url, options) {
   if (target === 'https://api.openai.com/v1/models') {
     return new Response(JSON.stringify({ models: modelCatalog }), { status: 200, headers: { 'content-type': 'application/json' } })
   }
+  if (target === 'https://api.openai.com/v1/responses' && options.method === 'POST') {
+    forwardedResponseRequest = JSON.parse(options.body)
+    return new Response('data: {"type":"response.completed"}\n\n', { headers: { 'content-type': 'text/event-stream' } })
+  }
   throw new Error('unexpected fetch: ' + target)
 }
 
 // Mutable on purpose: the refreshModels RPC must pick up a model that did not
 // exist when the account was signed in.
 const modelCatalog = [
-  { slug: 'gpt-6.1-sol', display_name: 'GPT-6.1 Sol', visibility: 'list' },
+  { slug: 'gpt-6.1-sol', display_name: 'GPT-6.1 Sol', visibility: 'list', supported_reasoning_levels: [{ effort: 'high' }] },
   { slug: 'gpt-5.6-sol', display_name: 'GPT-5.6 Sol', visibility: 'list' },
 ]
 
@@ -233,15 +289,11 @@ try {
   assert.equal(routeConfig.apiKeyEnv, 'CHATGPT_SIWC_TOKEN')
   assert.ok(routeConfig.baseURL.startsWith('http://127.0.0.1:'))
   assert.deepEqual(routeConfig.models.map(function (m) { return m.id }), ['gpt-6.1-sol', 'gpt-5.6-sol'])
-  // 推理档位：每个模型都要带上 reasoningEfforts，DSH 的模型菜单才会出现档位选择；
-  // 家族表决定提供哪些档位（官方模型页写明的那些）。
-  const modelsById = Object.fromEntries(routeConfig.models.map(function (m) { return [m.id, m] }))
-  assert.deepEqual(modelsById['gpt-6.1-sol'].reasoningEfforts, {
-    off: null, low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max',
-  })
-  assert.deepEqual(modelsById['gpt-5.6-sol'].reasoningEfforts, {
-    off: null, none: 'none', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max',
-  })
+  assert.deepEqual(routeConfig.models[0].reasoningEfforts, { high: 'high' }, 'route writes the catalog effort map for the model')
+  assert.equal(routeConfig.models[1].reasoningEfforts, undefined, 'a model without catalog levels keeps no effort map')
+
+  // Fork default-effort preference: the route default comes from the
+  // family table and the chosen level is written as the route reasoning.
   assert.deepEqual(status.effort.levels, ['low', 'medium', 'high', 'xhigh', 'max'])
   assert.equal(status.effort.preference, 'auto')
   assert.equal(status.effort.applied, 'auto')
@@ -260,6 +312,15 @@ try {
   })).json()
   assert.equal(rejectedEffort.ok, true)
   assert.equal(rejectedEffort.effort.applied, null)
+  assert.equal(sections['llm-pi-ai'].providers['chatgpt-siwc'].reasoning, undefined)
+
+  // gpt-6.1-sol's catalog declares only `high`: a family-table level the
+  // catalog does not list must not be written either.
+  const catalogRejectedEffort = await (await originalFetch(base + 'setDefaultEffort', {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-chatgpt-sub': '1' }, body: '{"effort":"low"}',
+  })).json()
+  assert.equal(catalogRejectedEffort.ok, true)
+  assert.equal(catalogRejectedEffort.effort.applied, null)
   assert.equal(sections['llm-pi-ai'].providers['chatgpt-siwc'].reasoning, undefined)
 
   const restoredEffort = await (await originalFetch(base + 'setDefaultEffort', {
@@ -288,14 +349,25 @@ try {
   })
   assert.deepEqual(
     sections['llm-pi-ai'].providers['chatgpt-siwc'].models[0].reasoningEfforts,
-    { off: null, low: 'low', medium: 'medium' },
-    'manual reasoning levels survive the next sync',
+    { low: 'low', medium: 'medium' },
+    'manual reasoning levels survive the next sync; an unsupported off is dropped',
   )
   assert.ok(records.get('chatgpt-sub/session'), 'session record written')
   assert.equal(tokenCalls, 1)
   assert.ok(nonceSeen)
   assert.ok(existsSync(process.env.DSH_CHATGPT_BIND_FILE))
   console.log('SIWC OAuth loopback + route + session: PASS')
+
+  const { input, expected } = replayHistory()
+  const response = await originalFetch(routeConfig.baseURL + '/responses', {
+    method: 'POST',
+    headers: { authorization: 'Bearer synthetic-access', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'gpt-6.1-sol', input, store: true, stream: false }),
+  })
+  assert.equal(response.status, 200)
+  assert.equal(await response.text(), 'data: {"type":"response.completed"}\n\n')
+  assert.deepEqual(forwardedResponseRequest, { model: 'gpt-6.1-sol', input: expected, store: false, stream: true })
+  console.log('stateless encrypted reasoning replay through the proxy: PASS')
 
   const unbound = await (await originalFetch(base + 'unbindCodex', { method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-chatgpt-sub': '1' }, body: '{}' })).json()
   assert.equal(unbound.ok, true)

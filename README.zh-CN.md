@@ -59,7 +59,9 @@ dsh plugin --profile web add https://github.com/kappyra/dsh-chatgpt-sub
 
 「重新绑定」重新完成账号授权；「解绑」会撤销刷新令牌，并断开该账号与本插件的连接。插件不会自动使用已有的 Codex CLI 登录。
 
-如果绑定时报网络错误，插件会指出具体原因，而不是笼统地说连不上：地区被拒、请求超时、域名解析失败、连接被拒、网络不可达，或返回了异常的状态码。地区被拒表示 OpenAI 按当前所在地拒绝了这次请求；在 `~/.dsh/.env` 里设置 `HTTPS_PROXY` 并**完整重启 DSH**，代理变量在启动时读取，刷新页面不会生效。其余情况指向本机网络或代理。绑定成功但读不到模型列表时，原因同样会写明。[docs/INSTALL.md](docs/INSTALL.md) 列出了每种情况与对应处理。
+插件页的**网络代理**提供三种模式：**直连**、**走系统代理**、**指定代理端口**。本插件的所有出站请求（登录、续期、模型列表、更新检查与下载、Codex 额度续期）都按这里的选择走，保存后下一次请求立即生效，不用重启 DSH。系统代理在 Windows 上读取系统代理设置，在 macOS 上读取 `scutil --proxy`；没有可用的系统 HTTP 代理时，会回退到 `HTTPS_PROXY` 等代理环境变量。这个选项不支持自动代理脚本（PAC）和 SOCKS 代理，请改用**指定代理端口**填写本地 HTTP 代理。选择保存在插件数据目录的 `proxy.json` 里。
+
+如果绑定时报网络错误，插件会指出具体原因，而不是笼统地说连不上：地区被拒、请求超时、域名解析失败、连接被拒、网络不可达，或返回了异常的状态码。地区被拒表示 OpenAI 按当前所在地拒绝了这次请求；在插件页的**网络代理**里选择**走系统代理**或**指定代理端口**，或在 `~/.dsh/.env` 里设置 `HTTPS_PROXY` 并**完整重启 DSH**（环境变量在启动时读取，插件页的选项不用重启）。其余情况指向本机网络或代理。绑定成功但读不到模型列表时，原因同样会写明。[docs/INSTALL.md](docs/INSTALL.md) 列出了每种情况与对应处理。
 
 ## 登录信息与更新
 
@@ -83,6 +85,16 @@ dsh plugin --profile web add https://github.com/kappyra/dsh-chatgpt-sub
 - 测试：`node tests/run-all.mjs`
 - 贡献指南：[CONTRIBUTING.md](CONTRIBUTING.md)
 - 安全问题：[SECURITY.md](SECURITY.md)
+
+## 致谢
+
+感谢每一位提交代码、反馈问题的朋友。
+
+<a href="https://github.com/zeki520"><img src="https://github.com/zeki520.png?size=80" width="40" alt="zeki520" title="zeki520"></a> <a href="https://github.com/tosljy"><img src="https://github.com/tosljy.png?size=80" width="40" alt="tosljy" title="tosljy"></a> <a href="https://github.com/lll114514lll1919810lll"><img src="https://github.com/lll114514lll1919810lll.png?size=80" width="40" alt="lll114514lll1919810lll" title="lll114514lll1919810lll"></a> <a href="https://github.com/ObnubiladO"><img src="https://github.com/ObnubiladO.png?size=80" width="40" alt="ObnubiladO" title="ObnubiladO"></a> <a href="https://github.com/ZSj925"><img src="https://github.com/ZSj925.png?size=80" width="40" alt="ZSj925" title="ZSj925"></a> <a href="https://github.com/Myblueroom"><img src="https://github.com/Myblueroom.png?size=80" width="40" alt="Myblueroom" title="Myblueroom"></a> <a href="https://github.com/zurdonman"><img src="https://github.com/zurdonman.png?size=80" width="40" alt="zurdonman" title="zurdonman"></a>
+
+**代码** [@zeki520](https://github.com/zeki520) [@tosljy](https://github.com/tosljy) [@lll114514lll1919810lll](https://github.com/lll114514lll1919810lll) [@ObnubiladO](https://github.com/ObnubiladO) [@ZSj925](https://github.com/ZSj925)
+
+**反馈** [@Myblueroom](https://github.com/Myblueroom) [@zurdonman](https://github.com/zurdonman)
 
 ## 许可证
 

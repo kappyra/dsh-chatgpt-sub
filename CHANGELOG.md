@@ -2,6 +2,48 @@
 
 本项目的版本记录遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.12.1](https://github.com/songoao25/dsh-chatgpt-sub/compare/v0.12.0...v0.12.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* support image input for subscription models that declare image modality ([#105](https://github.com/songoao25/dsh-chatgpt-sub/issues/105)) ([9fbaa9a](https://github.com/songoao25/dsh-chatgpt-sub/commit/9fbaa9a91d582736153594e4da4b2d98d152f0e7))
+
+## [0.12.0](https://github.com/songoao25/dsh-chatgpt-sub/compare/v0.11.5...v0.12.0) (2026-12-15)
+
+
+### Features
+
+* per-plugin network proxy options ([#101](https://github.com/songoao25/dsh-chatgpt-sub/issues/101)) ([0a718e8](https://github.com/songoao25/dsh-chatgpt-sub/commit/0a718e8b356d1ef627b80cae2503f5e1d18a9ce9))
+
+## [0.11.5](https://github.com/songoao25/dsh-chatgpt-sub/compare/v0.11.4...v0.11.5) (2026-12-02)
+
+
+### Bug Fixes
+
+* stop self-update from fighting the package manager over the installed version ([#97](https://github.com/songoao25/dsh-chatgpt-sub/issues/97)) ([eeea0f6](https://github.com/songoao25/dsh-chatgpt-sub/commit/eeea0f66ac293bf9ca6a99b093c7e6b571dfbf38))
+
+## [0.11.4](https://github.com/songoao25/dsh-chatgpt-sub/compare/v0.11.3...v0.11.4) (2026-11-30)
+
+
+### Bug Fixes
+
+* declare strict-mode support on the subscription route ([#94](https://github.com/songoao25/dsh-chatgpt-sub/issues/94)) ([b54a49f](https://github.com/songoao25/dsh-chatgpt-sub/commit/b54a49f565810ee9f28976c67ffecaf0484f80a8))
+
+## [0.11.3](https://github.com/songoao25/dsh-chatgpt-sub/compare/v0.11.2...v0.11.3) (2026-11-30)
+
+
+### Bug Fixes
+
+* sync supported reasoning efforts from the subscription model catalog ([#92](https://github.com/songoao25/dsh-chatgpt-sub/issues/92)) ([560bcfe](https://github.com/songoao25/dsh-chatgpt-sub/commit/560bcfeb097691f03712b4cf15863dcf22da28d4))
+
+## [0.11.2](https://github.com/songoao25/dsh-chatgpt-sub/compare/v0.11.1...v0.11.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* preserve encrypted reasoning items during stateless replay ([#90](https://github.com/songoao25/dsh-chatgpt-sub/issues/90)) ([4bf6df5](https://github.com/songoao25/dsh-chatgpt-sub/commit/4bf6df5c79af499d9f10b43132303045ba88d3b5))
+
 ## [0.11.1](https://github.com/songoao25/dsh-chatgpt-sub/compare/v0.11.0...v0.11.1) (2026-11-24)
 
 
