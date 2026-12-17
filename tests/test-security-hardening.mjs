@@ -117,7 +117,7 @@ import { respondOAuthPage } from '../src/host.js'
 {
   const upstream = createServer(function (req, res) {
     res.writeHead(200, { 'content-type': 'application/json' })
-    res.end('{"models":[]}')
+    res.end('{"models":[{"slug":"gpt-x","display_name":"GPT X"}]}')
   })
   await new Promise(function (resolve) { upstream.listen(0, '127.0.0.1', resolve) })
   const upstreamOrigin = 'http://127.0.0.1:' + upstream.address().port
@@ -133,6 +133,10 @@ import { respondOAuthPage } from '../src/host.js'
     assert.equal(wrong.status, 401, 'a wrong credential is rejected')
     const right = await fetch(proxy.baseUrl + '/models', { headers: { authorization: 'Bearer correct-token' } })
     assert.equal(right.status, 200, 'the current credential is accepted')
+    const listing = await right.json()
+    assert.equal(listing.object, 'list')
+    assert.equal(listing.data[0].id, 'gpt-x', 'SIWC model listings are exposed in the OpenAI shape DSH discovery expects')
+    assert.equal(listing.models[0].slug, 'gpt-x', 'the original listing is preserved')
     const browser = await fetch(proxy.baseUrl + '/models', {
       headers: { authorization: 'Bearer correct-token', origin: 'https://evil.test' },
     })
